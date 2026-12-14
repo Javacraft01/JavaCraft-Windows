@@ -1,0 +1,315 @@
+<!-- TELA DE EDIT PROFILE (Estilo Eaglercraft) -->
+<div id="profile-screen" class="menu-screen screen">
+  <div class="menu-background"></div>
+  <div class="profile-container">
+    <h2 class="mc-title">Edit Profile</h2>
+    
+    <div class="profile-content">
+      <div class="skin-preview-box">
+        <div id="skin-preview-model"></div>
+      </div>
+      
+      <div class="profile-inputs">
+        <label>Nome de Usuário:</label>
+        <input type="text" id="player-name-input" value="Steve" maxlength="16" class="mc-input">
+        
+        <label style="margin-top: 15px; display: block;">Selecionar Skin:</label>
+        <div class="skin-select-row">
+          <select id="skin-select" class="mc-select">
+            <option value="steve">Steve</option>
+            <option value="herobrine">Herobrine</option>
+            <option value="custom">Carregar arquivo...</option>
+          </select>
+          <input type="file" id="custom-skin-file" accept="image/*" style="display: none;">
+          <button id="btn-upload-skin" class="mc-button">+</button>
+        </div>
+      </div>
+    </div>
+    
+    <div class="profile-footer">
+      <button id="btn-profile-done" class="mc-button large">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- HUD DE VIDA E FOME (Estilo Minecraft) -->
+<div id="game-hud">
+  <div id="health-bar">
+    <!-- 10 corações (padrão de 20 de vida) -->
+    <div class="heart full" data-index="0"></div>
+    <div class="heart full" data-index="1"></div>
+    <div class="heart full" data-index="2"></div>
+    <div class="heart full" data-index="3"></div>
+    <div class="heart full" data-index="4"></div>
+    <div class="heart full" data-index="5"></div>
+    <div class="heart full" data-index="6"></div>
+    <div class="heart full" data-index="7"></div>
+    <div class="heart full" data-index="8"></div>
+    <div class="heart full" data-index="9"></div>
+  </div>
+  <div id="food-bar">
+    <!-- 10 coxinhas de fome (padrão de 20 de fome) -->
+    <div class="food full" data-index="0"></div>
+    <div class="food full" data-index="1"></div>
+    <div class="food full" data-index="2"></div>
+    <div class="food full" data-index="3"></div>
+    <div class="food full" data-index="4"></div>
+    <div class="food full" data-index="5"></div>
+    <div class="food full" data-index="6"></div>
+    <div class="food full" data-index="7"></div>
+    <div class="food full" data-index="8"></div>
+    <div class="food full" data-index="9"></div>
+  </div>
+</div>
+
+<div class="menu-container">
+  <!-- Fundo Panorama -->
+  <div class="panorama-bg"></div>
+  <div class="panorama-overlay"></div>
+
+  <!-- Áudio do Clique Oficial do Minecraft -->
+  <audio id="click-sound" src="https://assets.mcasset.cloud/1.20.4/assets/minecraft/sounds/random/click.ogg" preload="auto"></audio>
+  
+  <audio id="hit-sound-1" src="https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/sounds/damage/hit1.ogg" preload="auto"></audio>
+<audio id="hit-sound-2" src="https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/sounds/damage/hit2.ogg" preload="auto"></audio>
+<audio id="hit-sound-3" src="https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/../sounds/damage/hit3.ogg" preload="auto"></audio>
+
+  <!-- MENU PRINCIPAL -->
+  <div id="main-menu" class="menu-screen screen active">
+    <div class="logo-container">
+      <img src="https://assets.mcasset.cloud/1.20.4/assets/minecraft/textures/gui/title/minecraft.png" alt="Minecraft Logo" class="logo-img" />
+      <img src="https://assets.mcasset.cloud/1.20.4/assets/minecraft/textures/gui/title/edition.png" alt="Java Edition Logo" class="edition-img" />
+      <div class="splash-text" id="splash">Place ALL the blocks!</div>
+    </div>
+
+    <div class="mc-menu">
+      <div class="mc-button full" id="btn-singleplayer">
+        <div class="title">Singleplayer</div>
+      </div>
+      <div class="mc-button full">
+        <div class="title">Multiplayer</div>
+      </div>
+      <div class="mc-button full disabled">
+        <div class="title">Minecraft Realms</div>
+      </div>
+      
+      <div class="double">
+        <div class="mc-button full">
+          <div class="title">Options</div>
+        </div>
+        <div class="mc-button full">
+          <div class="title">Quit Game</div>
+        </div>
+      </div>
+
+      <div class="mc-button full lang">
+        <div class="title">
+          <img src="https://i.ibb.co/99187Lk/lang.png" alt="Lang" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MENU SELECIONAR MUNDO (SINGLEPLAYER) -->
+  <div id="select-world-menu" class="menu-screen screen">
+    <h1 class="select-world-title">Selecionar mundo</h1>
+    
+    <div class="world-search-box">
+      <input type="text" placeholder="Procurar mundo" class="mc-input world-search-input" />
+    </div>
+
+    <div class="world-list-container">
+      <!-- Os mundos serão injetados dinamicamente via JavaScript aqui -->
+    </div>
+
+    <div class="select-world-buttons">
+      <div class="button-row-top">
+        <div class="mc-button full" id="btn-play-selected">
+          <div class="title">Jogar no mundo selecionado</div>
+        </div>
+        <div class="mc-button full" id="btn-create-new">
+          <div class="title">Criar novo mundo</div>
+        </div>
+      </div>
+      <div class="button-row-bottom">
+        <div class="mc-button full" id="btn-edit-world">
+          <div class="title">Editar</div>
+        </div>
+        <div class="mc-button full" id="btn-delete-world">
+          <div class="title">Apagar</div>
+        </div>
+        <div class="mc-button full" id="btn-recreate-world">
+          <div class="title">Recriar</div>
+        </div>
+        <div class="mc-button full" id="btn-back-select">
+          <div class="title">Voltar</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TELA DE CRIAR MUNDO -->
+  <div id="create-world-menu" class="menu-screen screen">
+    <div class="create-world-title">Criar Novo Mundo</div>
+
+    <div class="tab-row">
+      <button class="tab-btn active" id="tab-game-btn">Jogo</button>
+      <button class="tab-btn" id="tab-world-btn">Mundo</button>
+      <button class="tab-btn" id="tab-more-btn">Mais</button>
+    </div>
+
+    <div class="screen-content">
+      <div class="tab-content active" id="tab-game">
+        <div class="input-group">
+          <label>Nome do Mundo</label>
+          <input type="text" id="world-name" value="Novo Mundo" class="mc-input" />
+        </div>
+
+        <div class="setting-row">
+          <div class="mc-button full" id="btn-gamemode">
+            <div class="title">Modo de Jogo: <span id="txt-gamemode">Sobrevivência</span></div>
+          </div>
+          <div class="mc-button full" id="btn-difficulty">
+            <div class="title">Dificuldade: <span id="txt-difficulty">Normal</span></div>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="mc-button full" id="btn-cheats">
+            <div class="title">Permitir Cheats: <span id="txt-cheats">OFF</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-content" id="tab-world">
+        <div class="input-group">
+          <label>Semente (Seed) para o Gerador</label>
+          <input type="text" id="world-seed" placeholder="Deixe em branco para aleatória" class="mc-input" />
+        </div>
+
+        <div class="setting-row">
+          <div class="mc-button full" id="btn-worldtype">
+            <div class="title">Tipo de Mundo: <span id="txt-worldtype">Padrão</span></div>
+          </div>
+          <div class="mc-button full" id="btn-structures">
+            <div class="title">Gerar Estruturas: <span id="txt-structures">ON</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-content" id="tab-more">
+        <div class="setting-row">
+          <div class="mc-button full" id="btn-bonuschest">
+            <div class="title">Baú Bônus: <span id="txt-bonuschest">OFF</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="create-bottom-bar">
+      <div class="mc-button full" id="btn-confirm-create">
+        <div class="title">Criar Novo Mundo</div>
+      </div>
+      <div class="mc-button full" id="btn-cancel-create">
+        <div class="title">Cancelar</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer-left">Minecraft 1.20.4</div>
+  <div class="footer-right">Direitos autorais da Mojang AB. Não distribua!</div>
+</div> 
+
+<!-- TELA DE PAUSE DO JOGO (FORA DO MENU-CONTAINER) -->
+<div id="pause-menu" class="menu-screen screen">
+  <div class="pause-title">Jogo pausado</div>
+  <div class="pause-menu-buttons">
+    <div class="mc-button full" id="btn-resume">
+      <div class="title">Voltar ao jogo</div>
+    </div>
+    <div class="mc-button full">
+      <div class="title">Estatísticas</div>
+    </div>
+    <div class="mc-button full">
+      <div class="title">Opções...</div>
+    </div>
+    <div class="mc-button full" id="btn-save-quit">
+      <div class="title">Salvar e ir para o menu principal</div>
+    </div>
+  </div>
+</div>
+
+<!-- TELA DE MORTE (Estilo Minecraft) -->
+<div id="death-screen">
+  <h1 class="death-title">Você morreu!</h1>
+  <p class="death-subtitle">Você caiu de um lugar alto</p>
+  <p class="death-score">Pontuação: <span id="death-score-val">0</span></p>
+  <div class="death-buttons">
+    <div class="mc-button" id="btn-respawn">
+      <div class="title">Renascer</div>
+    </div>
+    <div class="mc-button" id="btn-death-title">
+      <div class="title">Tela inicial</div>
+    </div>
+  </div>
+</div>
+
+<!-- MIRA NO CENTRO DA TELA -->
+<div id="crosshair">+</div>
+
+<!-- HOTBAR OFICIAL -->
+<div id="hotbar-wrapper">
+  <div id="selected-item-name">Pedra</div>
+  <div id="hotbar-container">
+    <div id="hotbar-selector"></div>
+    <div class="hotbar-slot" data-index="0"></div>
+    <div class="hotbar-slot" data-index="1"></div>
+    <div class="hotbar-slot" data-index="2"></div>
+    <div class="hotbar-slot" data-index="3"></div>
+    <div class="hotbar-slot" data-index="4"></div>
+    <div class="hotbar-slot" data-index="5"></div>
+    <div class="hotbar-slot" data-index="6"></div>
+    <div class="hotbar-slot" data-index="7"></div>
+    <div class="hotbar-slot" data-index="8"></div>
+  </div>
+</div>
+
+<!-- TELA DE INVENTÁRIO (Abre com a tecla E) -->
+<div id="inventory-screen" class="menu-screen">
+  <div class="inventory-window">
+    <!-- Grade de Crafting 2x2 -->
+    <div class="inv-craft-grid" id="inv-craft-grid"></div>
+    <!-- Resultado do Crafting -->
+    <div class="inv-slot inv-craft-result" id="inv-craft-result"></div>
+
+    <!-- Grade superior (27 slots do inventário) -->
+    <div class="inv-main-grid" id="inv-main-grid"></div>
+    <!-- Grade inferior (9 slots da hotbar dentro do inventário) -->
+    <div class="inv-hotbar-grid" id="inv-hotbar-grid"></div>
+  </div>
+</div>
+
+<!-- Item grudado no cursor ao mover no inventário -->
+<div id="cursor-item"></div>
+
+<!-- TELA DA BANCADA DE TRABALHO (Crafting Table 3x3) -->
+<div id="crafting-table-screen" class="menu-screen">
+  
+  <div class="crafting-table-window">
+    <!-- Grade de Crafting 3x3 -->
+    <div class="craft-table-3x3-grid" id="craft-table-3x3-grid"></div>
+    <!-- Slot de Resultado -->
+    <div class="inv-slot craft-table-result" id="craft-table-result"></div>
+
+    <!-- 27 slots do inventário principal -->
+    <div class="craft-table-main-grid" id="craft-table-main-grid"></div>
+    <!-- 9 slots da hotbar -->
+    <div class="craft-table-hotbar-grid" id="craft-table-hotbar-grid"></div>
+  </div>
+</div>
+
+<!-- CHAT DO JOGO (Abre com T ou /) -->
+<div id="game-chat-container" style="display: none;">
+  <div id="chat-messages"></div>
+  <input type="text" id="chat-input" autocomplete="off" spellcheck="false" />
+</div>
