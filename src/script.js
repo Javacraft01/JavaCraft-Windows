@@ -7,7 +7,7 @@ function getCurrentFormattedDate() {
   return `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
-const splashes = ["Place ALL the blocks!", "100% pure JavaScript!", "Java Edition 1.20.4", "Crystal Clear Water!", "Made in CodePen!", "Jᔑ⍊ᔑᓵ∷ᔑ⎓ℸ ̣", "NojangKKK"];
+const splashes = ["Place ALL the blocks!", "100% pure JavaScript!", "Java Edition 1.20.4", "Crystal Clear Water!", "Made in CodePen!", "Jᔑ⍊ᔑᓵ∷ᔑ⎓ℸ ̣"];
 const splashEl = document.getElementById('splash');
 if (splashEl) splashEl.textContent = splashes[Math.floor(Math.random() * splashes.length)];
 
@@ -577,6 +577,9 @@ document.getElementById('btn-save-quit')?.addEventListener('click', () => {
     loadedChunks.forEach(chunkGroup => scene.remove(chunkGroup));
     pigs.forEach(p => scene.remove(p));
     pigs = [];
+    boats.forEach(b => scene.remove(b));
+    boats = [];
+    mountedBoat = null;
     if (steveModel) scene.remove(steveModel);
     if (chunkBordersGroup) scene.remove(chunkBordersGroup);
     if (hitboxesGroup) scene.remove(hitboxesGroup);
@@ -639,14 +642,13 @@ const GRAVITY = -28.0, JUMP_FORCE = 9.0, PLAYER_HEIGHT = 1.34;
 const loadedChunks = new Map(), worldBlocks = new Map(), blockTypesMap = new Map();
 let steveModel, selectedBlockType = null, cloudsMesh = null, cloudsTexture = null;
 let playerHealth = 20, playerFood = 20, isPlayerDead = false;
-let playerSaturation = 5.0;   // Saturação inicial (padrão Minecraft 1.20.4)
-let playerExhaustion = 0.0;   // Barra invisível de exaustão (0.0 a 4.0)
-let starvationTimer = 0.0;    // Temporizador de dano por fome zero
+let playerSaturation = 5.0;
+let playerExhaustion = 0.0;
+let starvationTimer = 0.0;
 let cactusDamageTimer = 0;
 let regenTimer = 0;
-const REGEN_INTERVAL = 4.0; // 1 ponto de vida (meio coração) a cada 4s (80 ticks) = ~76s de 1 até 20
+const REGEN_INTERVAL = 4.0;
 
-// Ciclo de 20 minutos (1200s): 10 min (600s) Dia/Tarde + 10 min (600s) Noite
 const DAY_CYCLE_DURATION = 1200.0;
 const DAY_HALF_DURATION = 600.0;
 const TICKS_PER_DAY = 24000;
@@ -666,7 +668,6 @@ function setWorldTimeByTicks(targetTicks) {
 function getDayPhaseInfo() {
   const t = ((worldTimeSeconds % DAY_CYCLE_DURATION) + DAY_CYCLE_DURATION) % DAY_CYCLE_DURATION;
 
-  // 0s..480s: Dia claro | 480s..600s: Tarde / Pôr do sol | 600s..1200s: Noite
   if (t < DAY_HALF_DURATION) {
     if (t < 480.0) {
       return {
@@ -678,7 +679,7 @@ function getDayPhaseInfo() {
         cloudColor: 0xffffff
       };
     } else {
-      const sunsetProgress = (t - 480.0) / 120.0; // 0 -> 1 na tarde
+      const sunsetProgress = (t - 480.0) / 120.0;
       const daySky = new THREE.Color(0x87CEEB);
       const afternoonSky = new THREE.Color(0xe88b5a);
       const nightSky = new THREE.Color(0x0b132b);
@@ -696,10 +697,9 @@ function getDayPhaseInfo() {
       };
     }
   } else {
-    const nightElapsed = t - DAY_HALF_DURATION; // 0..600s
+    const nightElapsed = t - DAY_HALF_DURATION;
     let nightFactor = 1.0;
     if (nightElapsed > 540.0) {
-      // Amanhecer suave nos últimos 60s da noite
       nightFactor = 1.0 - ((nightElapsed - 540.0) / 60.0);
     }
 
@@ -937,9 +937,7 @@ function updateHUD() {
   });
 }
 
-// Mecânica oficial de Exaustão (Minecraft Java 1.20.4)
 function addExhaustion(amount) {
-  // Na dificuldade Pacífico (índice 0), a barra de fome nunca diminui
   if (typeof currentDiff !== 'undefined' && currentDiff === 0) return;
   if (isPlayerDead || isGamePaused) return;
 
@@ -962,25 +960,22 @@ function updateNaturalRegeneration(delta) {
     return;
   }
 
-  // Regeneração natural: apenas com fome >= 18 (9 pernis) e vida < 20
   if (playerHealth < 20 && playerFood >= 18) {
     regenTimer += delta;
     if (regenTimer >= REGEN_INTERVAL) {
       regenTimer -= REGEN_INTERVAL;
       playerHealth = Math.min(20, playerHealth + 1);
-      addExhaustion(6.0); // Regenerar vida é a ação que mais consome energia
+      addExhaustion(6.0);
       updateHUD();
     }
   } else {
     regenTimer = 0;
   }
 
-  // Dano por fome zero (inanição)
   if (playerFood === 0 && (typeof currentDiff === 'undefined' || currentDiff > 0)) {
     starvationTimer += delta;
     if (starvationTimer >= 4.0) {
       starvationTimer = 0;
-      // No Fácil para em 10, no Normal para em 1, no Difícil mata
       const minHealth = currentDiff === 1 ? 10 : (currentDiff === 2 ? 1 : 0);
       if (playerHealth > minHealth) {
         playerHealth = Math.max(minHealth, playerHealth - 1);
@@ -1049,6 +1044,7 @@ const blockIcons = {
   emerald: `${ITEM_BASE}/emerald.png`,
   porkchop: 'https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/porkchop.png',
   cooked_porkchop: 'https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/cooked_porkchop.png',
+  oak_boat: 'https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/oak_boat.png',
   dirt: `${ASSET_BASE}/block/dirt.png`, grass: `${ASSET_BASE}/block/grass_block_side.png`,
   sand: `${ORE_BASE}/sand.png`,
   cactus: `${ORE_BASE}/cactus_side.png`,
@@ -1089,6 +1085,7 @@ const blockNames = {
   emerald: 'Esmeralda',
   porkchop: 'Costeleta de Porco Crua',
   cooked_porkchop: 'Costeleta de Porco Assada',
+  oak_boat: 'Bote de Carvalho',
   dirt: 'Terra', grass: 'Bloco de Grama',
   sand: 'Areia', cactus: 'Cacto', water: 'Água', wood: 'Madeira de Carvalho', planks: 'Tábuas de Carvalho',
   crafting_table: 'Bancada de Trabalho', furnace: 'Fornalha',
@@ -1102,7 +1099,8 @@ const blockNames = {
 };
 
 const unstackableItems = new Set([
-  'wooden_sword', 'wooden_pickaxe', 'stone_pickaxe', 'golden_pickaxe', 'iron_pickaxe', 'diamond_pickaxe'
+  'wooden_sword', 'wooden_pickaxe', 'stone_pickaxe', 'golden_pickaxe', 'iron_pickaxe', 'diamond_pickaxe',
+  'oak_boat'
 ]);
 
 const nonPlaceableItems = new Set([
@@ -1122,11 +1120,9 @@ function tryEatHeldItem() {
   const foodData = FOOD_VALUES[currentSlotItem.type];
   if (!foodData) return false;
 
-  // Só come se a barra de fome não estiver cheia (< 20)
   if (playerFood >= 20) return false;
 
   playerFood = Math.min(20, playerFood + foodData.food);
-  // No Minecraft, a saturação nunca ultrapassa o nível atual de fome
   playerSaturation = Math.min(playerFood, (typeof playerSaturation !== 'undefined' ? playerSaturation : 5.0) + foodData.saturation);
 
   currentSlotItem.count -= 1;
@@ -1247,6 +1243,16 @@ function checkTableCraftingRecipe() {
     if (topTypes.every(t => t === 'gold_ingot')) { tableCraftingResult = { type: 'golden_pickaxe', count: 1 }; return; }
     if (topTypes.every(t => t === 'diamond')) { tableCraftingResult = { type: 'diamond_pickaxe', count: 1 }; return; }
   }
+  const boatRow1 = nonEmpty.length === 5 &&
+    grid[0]?.type === 'planks' && !grid[1] && grid[2]?.type === 'planks' &&
+    grid[3]?.type === 'planks' && grid[4]?.type === 'planks' && grid[5]?.type === 'planks';
+  const boatRow2 = nonEmpty.length === 5 &&
+    grid[3]?.type === 'planks' && !grid[4] && grid[5]?.type === 'planks' &&
+    grid[6]?.type === 'planks' && grid[7]?.type === 'planks' && grid[8]?.type === 'planks';
+  if (boatRow1 || boatRow2) {
+    tableCraftingResult = { type: 'oak_boat', count: 1 };
+    return;
+  }
   if (nonEmpty.length === 8 && !grid[4] && nonEmpty.every(i => i.type === 'cobblestone')) {
     tableCraftingResult = { type: 'furnace', count: 1 }; return;
   }
@@ -1315,12 +1321,12 @@ const FUEL_BURN_TIMES = {
   crafting_table: 15
 };
 
-const COOK_DURATION = 10.0; // 10 segundos por item (padrão Minecraft)
+const COOK_DURATION = 10.0;
 
 function getOrCreateFurnaceState(key) {
   if (!furnacesData.has(key)) {
     furnacesData.set(key, {
-      slots: [null, null, null], // [0: input, 1: fuel, 2: output]
+      slots: [null, null, null],
       burnTime: 0,
       maxBurnTime: 0,
       cookTime: 0
@@ -1481,7 +1487,6 @@ function buildFurnaceUI() {
     }
 
     if (slotIdx === 2) {
-      // Output slot: apenas retirada
       newEl.addEventListener('mousedown', (e) => {
         e.preventDefault();
         if (e.button !== 0 || !state.slots[2]) return;
@@ -1832,7 +1837,9 @@ const textures = {
   ironPickaxe: loadTexture(`${ITEM_BASE}/iron_pickaxe.png`),
   diamondPickaxe: loadTexture(`${ITEM_BASE}/diamond_pickaxe.png`),
   porkchop: loadTexture('https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/porkchop.png'),
-  cookedPorkchop: loadTexture('https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/cooked_porkchop.png')
+  cookedPorkchop: loadTexture('https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/cooked_porkchop.png'),
+  oakBoat: loadTexture('https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/oak_boat.png'),
+  oakBoatEntity: loadTexture('https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/entity/boat/oak.png')
 };
 
 const itemMaterials = {
@@ -1845,7 +1852,8 @@ const itemMaterials = {
   iron_pickaxe: new THREE.MeshBasicMaterial({ map: textures.ironPickaxe, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }),
   diamond_pickaxe: new THREE.MeshBasicMaterial({ map: textures.diamondPickaxe, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }),
   porkchop: new THREE.MeshBasicMaterial({ map: textures.porkchop, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }),
-  cooked_porkchop: new THREE.MeshBasicMaterial({ map: textures.cookedPorkchop, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide })
+  cooked_porkchop: new THREE.MeshBasicMaterial({ map: textures.cookedPorkchop, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }),
+  oak_boat: new THREE.MeshBasicMaterial({ map: textures.oakBoat, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide })
 };
 
 const blockMaterials = {
@@ -1936,7 +1944,6 @@ function createSteveModel() {
     depthWrite: false
   });
 
-  // Perna Esquerda (base: 16,48 | segunda camada: 0,48)
   const leftLegGeo = new THREE.BoxGeometry(0.24, 0.75, 0.25);
   applyMinecraftBoxUV(leftLegGeo, 16, 48, 4, 12, 4, 64, 64);
   leftLegGeo.translate(0, -0.375, 0);
@@ -1949,7 +1956,6 @@ function createSteveModel() {
   leftLeg.add(new THREE.Mesh(leftPantGeo, overlayMat));
   steveGroup.add(leftLeg);
 
-  // Perna Direita (base: 0,16 | segunda camada: 0,32)
   const rightLegGeo = new THREE.BoxGeometry(0.24, 0.75, 0.25);
   applyMinecraftBoxUV(rightLegGeo, 0, 16, 4, 12, 4, 64, 64);
   rightLegGeo.translate(0, -0.375, 0);
@@ -1962,7 +1968,6 @@ function createSteveModel() {
   rightLeg.add(new THREE.Mesh(rightPantGeo, overlayMat));
   steveGroup.add(rightLeg);
 
-  // Tronco (base: 16,16 | segunda camada: 16,32)
   const bodyGeo = new THREE.BoxGeometry(0.5, 0.75, 0.25);
   applyMinecraftBoxUV(bodyGeo, 16, 16, 8, 12, 4, 64, 64);
   bodyGeo.translate(0, 0.375, 0);
@@ -1975,7 +1980,6 @@ function createSteveModel() {
   body.add(new THREE.Mesh(jacketGeo, overlayMat));
   steveGroup.add(body);
 
-  // Braço Esquerdo (base: 32,48 | segunda camada: 48,48)
   const leftArmGeo = new THREE.BoxGeometry(0.25, 0.75, 0.25);
   applyMinecraftBoxUV(leftArmGeo, 32, 48, 4, 12, 4, 64, 64);
   leftArmGeo.translate(0, -0.375, 0);
@@ -1988,7 +1992,6 @@ function createSteveModel() {
   leftArm.add(new THREE.Mesh(leftSleeveGeo, overlayMat));
   steveGroup.add(leftArm);
 
-  // Braço Direito (base: 40,16 | segunda camada: 40,32)
   const rightArmGeo = new THREE.BoxGeometry(0.25, 0.75, 0.25);
   applyMinecraftBoxUV(rightArmGeo, 40, 16, 4, 12, 4, 64, 64);
   rightArmGeo.translate(0, -0.375, 0);
@@ -2001,7 +2004,6 @@ function createSteveModel() {
   rightArm.add(new THREE.Mesh(rightSleeveGeo, overlayMat));
   steveGroup.add(rightArm);
 
-  // Cabeça (base: 0,0 | segunda camada / chapéu: 32,0)
   const headGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
   applyMinecraftBoxUV(headGeo, 0, 0, 8, 8, 8, 64, 64);
   headGeo.translate(0, 0.25, 0);
@@ -2014,7 +2016,6 @@ function createSteveModel() {
   head.add(new THREE.Mesh(hatGeo, overlayMat));
   steveGroup.add(head);
 
-  // Capa (formato oficial 64x32: u=0, v=0, w=10, h=16, d=1)
   const capePivot = new THREE.Group();
   capePivot.position.set(0, 1.5, -0.14);
   capePivot.rotation.x = 0.18;
@@ -2075,6 +2076,191 @@ function playPigDeathSound() {
 }
 
 let pigs = [];
+let boats = [];
+let mountedBoat = null;
+
+function createBoatModel() {
+  const boatGroup = new THREE.Group();
+  const innerModel = new THREE.Group();
+
+  const boatTex = textures.oakBoatEntity;
+  boatTex.magFilter = THREE.NearestFilter;
+  boatTex.minFilter = THREE.NearestFilter;
+
+  const boatMat = new THREE.MeshLambertMaterial({
+    map: boatTex,
+    transparent: true,
+    alphaTest: 0.1
+  });
+  const px = 1 / 16;
+
+  // Base / Fundo do casco (u=0, v=0 | w=28, h=16, d=3)
+  const bottomGeo = new THREE.BoxGeometry(28 * px, 3 * px, 16 * px);
+  applyMinecraftBoxUV(bottomGeo, 0, 0, 28, 3, 16, 128, 64);
+  const bottom = new THREE.Mesh(bottomGeo, boatMat);
+  bottom.position.set(0, 1.5 * px, 0);
+  innerModel.add(bottom);
+
+  // Parede lateral esquerda (u=0, v=27 | w=28, h=6, d=2)
+  const leftSideGeo = new THREE.BoxGeometry(28 * px, 6 * px, 2 * px);
+  applyMinecraftBoxUV(leftSideGeo, 0, 27, 28, 6, 2, 128, 64);
+  const leftSide = new THREE.Mesh(leftSideGeo, boatMat);
+  leftSide.position.set(0, 6 * px, -8 * px);
+  innerModel.add(leftSide);
+
+  // Parede lateral direita (u=0, v=35 | w=28, h=6, d=2)
+  const rightSideGeo = new THREE.BoxGeometry(28 * px, 6 * px, 2 * px);
+  applyMinecraftBoxUV(rightSideGeo, 0, 35, 28, 6, 2, 128, 64);
+  const rightSide = new THREE.Mesh(rightSideGeo, boatMat);
+  rightSide.position.set(0, 6 * px, 8 * px);
+  innerModel.add(rightSide);
+
+  // Proa (frente) (u=0, v=19 | w=2, h=6, d=16)
+  const frontGeo = new THREE.BoxGeometry(2 * px, 6 * px, 16 * px);
+  applyMinecraftBoxUV(frontGeo, 0, 19, 2, 6, 16, 128, 64);
+  const front = new THREE.Mesh(frontGeo, boatMat);
+  front.position.set(-14 * px, 6 * px, 0);
+  innerModel.add(front);
+
+  // Popa (trás) (u=0, v=43 | w=2, h=6, d=16)
+  const backGeo = new THREE.BoxGeometry(2 * px, 6 * px, 16 * px);
+  applyMinecraftBoxUV(backGeo, 0, 43, 2, 6, 16, 128, 64);
+  const back = new THREE.Mesh(backGeo, boatMat);
+  back.position.set(14 * px, 6 * px, 0);
+  innerModel.add(back);
+
+  // Remos
+  const oarHandleGeo = new THREE.BoxGeometry(18 * px, 2 * px, 2 * px);
+  applyMinecraftBoxUV(oarHandleGeo, 62, 0, 18, 2, 2, 128, 64);
+
+  const oarBladeGeo = new THREE.BoxGeometry(8 * px, 4 * px, 1 * px);
+  applyMinecraftBoxUV(oarBladeGeo, 62, 6, 8, 4, 1, 128, 64);
+
+  function buildOar() {
+    const oarPivot = new THREE.Group();
+    const handle = new THREE.Mesh(oarHandleGeo, boatMat);
+    oarPivot.add(handle);
+
+    const blade = new THREE.Mesh(oarBladeGeo, boatMat);
+    blade.position.set(10 * px, 0, 0);
+    oarPivot.add(blade);
+    return oarPivot;
+  }
+
+  const leftOar = buildOar();
+  leftOar.position.set(0, 9 * px, -11 * px);
+  leftOar.rotation.y = Math.PI / 2 - 0.35;
+  innerModel.add(leftOar);
+
+  const rightOar = buildOar();
+  rightOar.position.set(0, 9 * px, 11 * px);
+  rightOar.rotation.y = -Math.PI / 2 + 0.35;
+  innerModel.add(rightOar);
+
+  // Mantém a frente do modelo 3D alinhada com o eixo -Z do boatGroup
+  innerModel.rotation.y = Math.PI / 2;
+  boatGroup.add(innerModel);
+
+  boatGroup.userData = {
+    velocity: new THREE.Vector3(),
+    leftOar,
+    rightOar,
+    oarTime: 0
+  };
+  return boatGroup;
+}
+
+function tryPlaceOrMountBoat() {
+  if (mountedBoat) {
+    mountedBoat = null;
+    playerPosition.y += 0.6;
+    return true;
+  }
+
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+
+  for (let i = 0; i < boats.length; i++) {
+    const b = boats[i];
+    const box = new THREE.Box3().setFromObject(b);
+    const hitPt = new THREE.Vector3();
+    if (raycaster.ray.intersectBox(box, hitPt) && camera.position.distanceTo(hitPt) < 4.5) {
+      mountedBoat = b;
+      return true;
+    }
+  }
+
+  const currentSlotItem = playerInventory[activeHotbarSlot];
+  if (!currentSlotItem || currentSlotItem.type !== 'oak_boat') return false;
+
+  const meshes = [];
+  loadedChunks.forEach(chunk => chunk.traverse(child => { if (child.isInstancedMesh) meshes.push(child); }));
+  const intersects = raycaster.intersectObjects(meshes);
+
+  if (intersects.length > 0 && intersects[0].distance < 5) {
+    const pt = intersects[0].point;
+    const boat = createBoatModel();
+    boat.position.set(pt.x, Math.floor(pt.y) + 0.9, pt.z);
+    boat.rotation.y = euler.y;
+    scene.add(boat);
+    boats.push(boat);
+
+    currentSlotItem.count -= 1;
+    if (currentSlotItem.count <= 0) playerInventory[activeHotbarSlot] = null;
+    renderHotbarItems();
+    triggerHandSwing();
+    return true;
+  }
+  return false;
+}
+
+function updateBoats(delta) {
+  for (let i = 0; i < boats.length; i++) {
+    const boat = boats[i];
+    const data = boat.userData;
+    const inWater = isWaterBlock(boat.position.x, boat.position.y - 0.15, boat.position.z);
+
+    if (mountedBoat === boat) {
+      if (moveState.left) boat.rotation.y += 2.2 * delta;
+      if (moveState.right) boat.rotation.y -= 2.2 * delta;
+
+      const forwardSpeed = inWater ? 8.0 : 2.5;
+      let moveInput = 0;
+      if (moveState.forward) moveInput += 1;
+      if (moveState.backward) moveInput -= 0.6;
+
+      if (moveInput !== 0) {
+        const dirX = -Math.sin(boat.rotation.y) * moveInput * forwardSpeed;
+        const dirZ = -Math.cos(boat.rotation.y) * moveInput * forwardSpeed;
+        const nextX = boat.position.x + dirX * delta;
+        const nextZ = boat.position.z + dirZ * delta;
+        if (!isSolidBlock(nextX, boat.position.y + 0.3, boat.position.z)) boat.position.x = nextX;
+        if (!isSolidBlock(boat.position.x, boat.position.y + 0.3, nextZ)) boat.position.z = nextZ;
+
+        data.oarTime += delta * 10;
+        const swing = Math.sin(data.oarTime) * 0.45;
+        data.leftOar.rotation.y = (Math.PI / 2 - 0.35) + swing;
+        data.rightOar.rotation.y = (-Math.PI / 2 + 0.35) - swing;
+      }
+
+      if (inWater) {
+        const targetY = Math.floor(boat.position.y) + 0.82;
+        boat.position.y = THREE.MathUtils.lerp(boat.position.y, targetY, delta * 6);
+      } else if (!isSolidBlock(boat.position.x, boat.position.y - 0.1, boat.position.z)) {
+        boat.position.y -= 10 * delta;
+      }
+
+      playerPosition.set(boat.position.x, boat.position.y + PLAYER_HEIGHT - 0.1, boat.position.z);
+      playerVelocityY = 0;
+    } else {
+      if (inWater) {
+        const targetY = Math.floor(boat.position.y) + 0.82;
+        boat.position.y = THREE.MathUtils.lerp(boat.position.y, targetY, delta * 4);
+      } else if (!isSolidBlock(boat.position.x, boat.position.y - 0.1, boat.position.z)) {
+        boat.position.y -= 10 * delta;
+      }
+    }
+  }
+}
 
 function createPigModel() {
   const pigGroup = new THREE.Group();
@@ -2422,15 +2608,7 @@ function findSafeLandSpawn() {
 
 let eventsInitialized = false;
 
-// ==========================================
-// ILUMINAÇÃO FIEL AO MINECRAFT 1.20.4 (ESCALA 0 A 15 + BREU TOTAL SEM CÉU)
-// ==========================================
-
-// ==========================================
-// MODELO 3D DA TOCHA (CHÃO E PAREDE) + ILUMINAÇÃO NÍVEL 14
-// ==========================================
-
-const blockFacingMap = new Map(); // key -> 'pz' | 'nz' | 'px' | 'nx'
+const blockFacingMap = new Map();
 
 function getPlayerHorizontalFacing() {
   const dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(0, euler.y, 0));
@@ -2446,7 +2624,6 @@ function getOrientedBlockMaterial(type, facing = 'pz') {
     const frontMat = new THREE.MeshLambertMaterial({ map: textures.furnaceFront });
     const sideMat = new THREE.MeshLambertMaterial({ map: textures.furnaceSide });
     const topMat = new THREE.MeshLambertMaterial({ map: textures.furnaceTop });
-    // Ordem BoxGeometry Three.js: 0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z
     const mats = [sideMat, sideMat, topMat, topMat, sideMat, sideMat];
     if (facing === 'px') mats[0] = frontMat;
     else if (facing === 'nx') mats[1] = frontMat;
@@ -2470,7 +2647,7 @@ function getOrientedBlockMaterial(type, facing = 'pz') {
 }
 
 const torchMeshesMap = new Map();
-const torchWallFaceMap = new Map(); // key -> 'px' | 'nx' | 'pz' | 'nz' | 'floor'
+const torchWallFaceMap = new Map();
 
 function createMinecraftTorchGeometry() {
   const px = 1 / 16;
@@ -2887,6 +3064,19 @@ function init3DGame() {
 
         raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
 
+        for (let i = boats.length - 1; i >= 0; i--) {
+          const b = boats[i];
+          const box = new THREE.Box3().setFromObject(b);
+          const hitPt = new THREE.Vector3();
+          if (raycaster.ray.intersectBox(box, hitPt) && camera.position.distanceTo(hitPt) < 4.5) {
+            if (mountedBoat === b) mountedBoat = null;
+            scene.remove(b);
+            boats.splice(i, 1);
+            addItemToInventory('oak_boat', 1);
+            return;
+          }
+        }
+
         const pigObjects = [];
         pigs.forEach(pig => {
           if (!pig.userData.isDead) {
@@ -2910,7 +3100,7 @@ function init3DGame() {
         });
 
         if (hitPigObj && !hitPigObj.userData.isDead) {
-          addExhaustion(0.1); // Atacar gera exaustão
+          addExhaustion(0.1);
           const data = hitPigObj.userData;
           data.health -= 1;
           data.hurtTimer = 1.0;
@@ -2924,7 +3114,7 @@ function init3DGame() {
           if (data.health <= 0) {
             data.isDead = true;
             playPigDeathSound();
-            const dropAmount = 1 + Math.floor(Math.random() * 3); // 1 a 3 costeletas cruas
+            const dropAmount = 1 + Math.floor(Math.random() * 3);
             addItemToInventory('porkchop', dropAmount);
           } else {
             playPigSound();
@@ -2962,6 +3152,7 @@ function init3DGame() {
             return;
           }
         }
+        if (tryPlaceOrMountBoat()) return;
         if (tryEatHeldItem()) return;
         placeBlock();
       }
@@ -3101,6 +3292,7 @@ function init3DGame() {
 
     updateWaterTextureAnimation(delta);
     updateWaterFlow(delta);
+    updateBoats(delta);
     updatePlayer(delta);
     checkCactusCollision(delta);
     updateNaturalRegeneration(delta);
@@ -3166,7 +3358,7 @@ function checkCactusCollision(delta) {
     if (cactusDamageTimer >= 0.5) {
       cactusDamageTimer = 0;
       playerHealth = Math.max(0, playerHealth - 1);
-      addExhaustion(0.1); // Sofrer dano gera exaustão
+      addExhaustion(0.1);
       updateHUD();
       playRandomHitSound();
       if (playerHealth <= 0) {
@@ -3261,7 +3453,6 @@ function updateRaycastAndMining(delta) {
   if (intersects.length > 0 && intersects[0].distance < 5) {
     const intersect = intersects[0];
 
-    // Verifica se acertou uma tocha 3D
     let hitTorchGroup = intersect.object;
     while (hitTorchGroup && !hitTorchGroup.parent?.isScene) {
       if (torchMeshesMap.get(getBlockKey(hitTorchGroup.position.x, hitTorchGroup.position.y, hitTorchGroup.position.z)) === hitTorchGroup) {
@@ -3315,7 +3506,7 @@ function breakBlock(pos) {
   const brokenType = blockTypesMap.get(key);
   if (!brokenType) return;
 
-  addExhaustion(0.005); // Minerar / quebrar blocos gera exaustão
+  addExhaustion(0.005);
 
   if (brokenType === 'stone') {
     if (canHarvestBlock('stone', selectedBlockType)) addItemToInventory('cobblestone', 1);
@@ -3523,6 +3714,7 @@ function isSolidBlock(x, y, z) {
 }
 
 function updatePlayer(delta) {
+  if (mountedBoat) return;
   const inWater = isPlayerInWater();
   const baseSpeed = inWater ? 3.6 : 7.0;
   const speed = baseSpeed * delta;
@@ -3541,7 +3733,6 @@ function updatePlayer(delta) {
   if (!isSolidBlock(nextX, bodyY1, playerPosition.z) && !isSolidBlock(nextX, bodyY2, playerPosition.z)) playerPosition.x = nextX;
   if (!isSolidBlock(playerPosition.x, bodyY1, nextZ) && !isSolidBlock(playerPosition.x, bodyY2, nextZ)) playerPosition.z = nextZ;
 
-  // Nadar consome energia aos poucos
   if (inWater && (moveState.forward || moveState.backward || moveState.left || moveState.right)) {
     addExhaustion(0.01 * delta * 20);
   }
@@ -3560,7 +3751,7 @@ function updatePlayer(delta) {
     if (moveState.jump && isGrounded) {
       playerVelocityY = JUMP_FORCE;
       isGrounded = false;
-      addExhaustion(0.05); // Pular gera exaustão
+      addExhaustion(0.05);
     }
   }
 
@@ -3573,7 +3764,7 @@ function updatePlayer(delta) {
       const fallDamage = Math.floor(Math.abs(wasFalling) - 13);
       if (fallDamage > 0) {
         playerHealth = Math.max(0, playerHealth - fallDamage);
-        addExhaustion(0.1); // Sofrer dano de queda gera exaustão
+        addExhaustion(0.1);
         updateHUD(); playRandomHitSound();
         if (playerHealth <= 0) triggerPlayerDeath("Você caiu de um lugar alto");
       }
@@ -3996,27 +4187,23 @@ function buildChunkMesh(chunkX, chunkZ) {
         const h = lvl === 8 ? 1.0 : Math.max(0.125, (14 - lvl * 1.75) / 16);
         dummy.scale.set(1, h, 1);
         dummy.position.set(entry.pos.x, entry.pos.y - (1 - h) * 0.5, entry.pos.z);
-        dummy.updateMatrix();
-        instancedMesh.setMatrixAt(i, dummy.matrix);
-        dummy.scale.set(1, 1, 1);
         purePositions.push(entry.pos);
       } else {
         dummy.scale.set(1, 1, 1);
-        dummy.position.copy(entry);
-        dummy.updateMatrix();
-        instancedMesh.setMatrixAt(i, dummy.matrix);
+        dummy.position.set(entry.x, entry.y, entry.z);
         purePositions.push(entry);
       }
+      dummy.updateMatrix();
+      instancedMesh.setMatrixAt(i, dummy.matrix);
     }
 
     instancedMesh.instanceMatrix.needsUpdate = true;
     instancedMesh.userData.blockPositions = purePositions;
-    instancedMesh.userData.hiddenInstances = new Set();
-
+    instancedMesh.userData.lightingBaked = false;
     chunkGroup.add(instancedMesh);
   }
 
-  loadedChunks.set(chunkKey, chunkGroup);
   applyBlockLightingToChunk(chunkGroup);
+  loadedChunks.set(chunkKey, chunkGroup);
   scene.add(chunkGroup);
 }

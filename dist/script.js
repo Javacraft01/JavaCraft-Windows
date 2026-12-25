@@ -1,5 +1,5 @@
 // ==========================================
-// MINECRAFT 1.20.4 - JAVASCRIPT COMPLETO E FINAL (COM EDIT PROFILE, SKINS, HITBOXES E MECÂNICAS)
+// MINECRAFT 1.20.4 - JAVASCRIPT COMPLETO E FINAL (COM EDIT PROFILE, SKINS, HITBOXES, FOME E MECÂNICAS)
 // ==========================================
 
 function getCurrentFormattedDate() {
@@ -577,6 +577,9 @@ document.getElementById('btn-save-quit')?.addEventListener('click', () => {
     loadedChunks.forEach(chunkGroup => scene.remove(chunkGroup));
     pigs.forEach(p => scene.remove(p));
     pigs = [];
+    boats.forEach(b => scene.remove(b));
+    boats = [];
+    mountedBoat = null;
     if (steveModel) scene.remove(steveModel);
     if (chunkBordersGroup) scene.remove(chunkBordersGroup);
     if (hitboxesGroup) scene.remove(hitboxesGroup);
@@ -598,7 +601,14 @@ document.getElementById('btn-save-quit')?.addEventListener('click', () => {
 
 document.getElementById('btn-respawn')?.addEventListener('click', () => {
   document.getElementById('death-screen').classList.remove('active');
-  isPlayerDead = false; isGamePaused = false; playerHealth = 20; playerFood = 20; playerVelocityY = 0;
+  isPlayerDead = false; isGamePaused = false;
+  playerHealth = 20;
+  playerFood = 20;
+  playerSaturation = 5.0;
+  playerExhaustion = 0.0;
+  starvationTimer = 0.0;
+  playerVelocityY = 0;
+  regenTimer = 0;
   updateHUD();
   const safeSpawn = findSafeLandSpawn();
   const spawnHeight = getTerrainHeight(safeSpawn.x, safeSpawn.z) + PLAYER_HEIGHT + 1;
@@ -632,7 +642,80 @@ const GRAVITY = -28.0, JUMP_FORCE = 9.0, PLAYER_HEIGHT = 1.34;
 const loadedChunks = new Map(), worldBlocks = new Map(), blockTypesMap = new Map();
 let steveModel, selectedBlockType = null, cloudsMesh = null, cloudsTexture = null;
 let playerHealth = 20, playerFood = 20, isPlayerDead = false;
+let playerSaturation = 5.0;
+let playerExhaustion = 0.0;
+let starvationTimer = 0.0;
 let cactusDamageTimer = 0;
+let regenTimer = 0;
+const REGEN_INTERVAL = 4.0;
+
+const DAY_CYCLE_DURATION = 1200.0;
+const DAY_HALF_DURATION = 600.0;
+const TICKS_PER_DAY = 24000;
+let worldTimeSeconds = 0;
+let totalTicksElapsed = 0;
+let ambientLightRef = null;
+let sunLightRef = null;
+let lastLightBucket = -1;
+
+function setWorldTimeByTicks(targetTicks) {
+  const normalizedDayTicks = ((targetTicks % TICKS_PER_DAY) + TICKS_PER_DAY) % TICKS_PER_DAY;
+  worldTimeSeconds = (normalizedDayTicks / TICKS_PER_DAY) * DAY_CYCLE_DURATION;
+  lastLightBucket = -1;
+  updateCaveLighting(1, true);
+}
+
+function getDayPhaseInfo() {
+  const t = ((worldTimeSeconds % DAY_CYCLE_DURATION) + DAY_CYCLE_DURATION) % DAY_CYCLE_DURATION;
+
+  if (t < DAY_HALF_DURATION) {
+    if (t < 480.0) {
+      return {
+        phaseName: 'Dia',
+        skyMultiplier: 1.0,
+        ambientIntensity: 0.72,
+        sunIntensity: 0.85,
+        tintColor: new THREE.Color(0x87CEEB),
+        cloudColor: 0xffffff
+      };
+    } else {
+      const sunsetProgress = (t - 480.0) / 120.0;
+      const daySky = new THREE.Color(0x87CEEB);
+      const afternoonSky = new THREE.Color(0xe88b5a);
+      const nightSky = new THREE.Color(0x0b132b);
+      const tintColor = sunsetProgress < 0.75
+        ? daySky.clone().lerp(afternoonSky, sunsetProgress / 0.75)
+        : afternoonSky.clone().lerp(nightSky, (sunsetProgress - 0.75) / 0.25);
+
+      return {
+        phaseName: 'Tarde',
+        skyMultiplier: THREE.MathUtils.lerp(1.0, 0.22, sunsetProgress),
+        ambientIntensity: THREE.MathUtils.lerp(0.72, 0.24, sunsetProgress),
+        sunIntensity: THREE.MathUtils.lerp(0.85, 0.20, sunsetProgress),
+        tintColor,
+        cloudColor: sunsetProgress < 0.75 ? 0xffb88c : 0x6b6f8e
+      };
+    }
+  } else {
+    const nightElapsed = t - DAY_HALF_DURATION;
+    let nightFactor = 1.0;
+    if (nightElapsed > 540.0) {
+      nightFactor = 1.0 - ((nightElapsed - 540.0) / 60.0);
+    }
+
+    const nightSky = new THREE.Color(0x0b132b);
+    const dawnSky = new THREE.Color(0x87CEEB);
+    return {
+      phaseName: 'Noite',
+      skyMultiplier: THREE.MathUtils.lerp(1.0, 0.16, nightFactor),
+      ambientIntensity: THREE.MathUtils.lerp(0.72, 0.18, nightFactor),
+      sunIntensity: THREE.MathUtils.lerp(0.85, 0.14, nightFactor),
+      tintColor: nightSky.clone().lerp(dawnSky, 1.0 - nightFactor),
+      cloudColor: nightFactor > 0.5 ? 0x394263 : 0xffffff
+    };
+  }
+}
+
 const MAX_PIGS = 10;
 let mobSpawnTimer = 0;
 
@@ -693,6 +776,88 @@ function processChatSubmit(rawText) {
   if (text.startsWith('/')) {
     const parts = text.split(/\s+/);
     const cmd = parts[0].toLowerCase();
+
+    if (cmd === '/seed') {
+      const world = worlds.find(w => w.id === selectedWorldId);
+      const displaySeed = (world && world.seed) ? world.seed : currentWorldSeed;
+      addChatMessage(`Semente: [${displaySeed}]`);
+      return;
+    }
+
+    if (cmd === '/time') {
+      const sub = (parts[1] || '').toLowerCase();
+      const presets = {
+        day: 1000,
+        noon: 6000,
+        sunset: 12000,
+        night: 13000,
+        midnight: 18000
+      };
+
+      if (sub === 'set') {
+        if (!activeWorldCheats) {
+          addChatMessage("Você não tem permissão para usar este comando (Cheats OFF).", true);
+          return;
+        }
+        const valArg = (parts[2] || '').toLowerCase();
+        if (!valArg) {
+          addChatMessage("Uso incorreto: /time set <day|noon|sunset|night|midnight|ticks>", true);
+          return;
+        }
+        let targetTicks = null;
+        if (Object.prototype.hasOwnProperty.call(presets, valArg)) {
+          targetTicks = presets[valArg];
+        } else if (!isNaN(parseInt(valArg, 10))) {
+          targetTicks = parseInt(valArg, 10);
+        }
+
+        if (targetTicks === null || isNaN(targetTicks)) {
+          addChatMessage("Horário ou valor de ticks inválido.", true);
+          return;
+        }
+
+        setWorldTimeByTicks(targetTicks);
+        const normalizedDayTicks = ((targetTicks % TICKS_PER_DAY) + TICKS_PER_DAY) % TICKS_PER_DAY;
+        addChatMessage(`Tempo alterado para ${normalizedDayTicks}`);
+        return;
+      }
+
+      if (sub === 'add') {
+        if (!activeWorldCheats) {
+          addChatMessage("Você não tem permissão para usar este comando (Cheats OFF).", true);
+          return;
+        }
+        const addTicks = parseInt(parts[2], 10);
+        if (isNaN(addTicks)) {
+          addChatMessage("Uso incorreto: /time add <ticks>", true);
+          return;
+        }
+        const currentDayTicks = Math.floor(((worldTimeSeconds % DAY_CYCLE_DURATION) / DAY_CYCLE_DURATION) * TICKS_PER_DAY);
+        const nextTicks = currentDayTicks + addTicks;
+        setWorldTimeByTicks(nextTicks);
+        const normalizedDayTicks = ((nextTicks % TICKS_PER_DAY) + TICKS_PER_DAY) % TICKS_PER_DAY;
+        addChatMessage(`Tempo alterado para ${normalizedDayTicks}`);
+        return;
+      }
+
+      if (sub === 'query') {
+        const qType = (parts[2] || 'daytime').toLowerCase();
+        if (qType === 'daytime') {
+          const currentDayTicks = Math.floor(((worldTimeSeconds % DAY_CYCLE_DURATION) / DAY_CYCLE_DURATION) * TICKS_PER_DAY);
+          addChatMessage(`O tempo atual é ${currentDayTicks}`);
+          return;
+        }
+        if (qType === 'gametime') {
+          addChatMessage(`O tempo atual é ${Math.floor(totalTicksElapsed)}`);
+          return;
+        }
+        addChatMessage("Uso incorreto: /time query <daytime|gametime>", true);
+        return;
+      }
+
+      addChatMessage("Uso: /time <set|add|query> ...", true);
+      return;
+    }
 
     if (cmd === '/tp') {
       if (!activeWorldCheats) {
@@ -762,13 +927,66 @@ function updateHUD() {
     else if (playerHealth === val - 1) heart.classList.add('half');
     else heart.classList.add('empty');
   });
-  document.querySelectorAll('.food').forEach((food, index) => {
-    const val = (index + 1) * 2;
+  const foodIcons = document.querySelectorAll('.food');
+  foodIcons.forEach((food, index) => {
+    const val = (foodIcons.length - index) * 2;
     food.className = 'food';
     if (playerFood >= val) food.classList.add('full');
     else if (playerFood === val - 1) food.classList.add('half');
     else food.classList.add('empty');
   });
+}
+
+function addExhaustion(amount) {
+  if (typeof currentDiff !== 'undefined' && currentDiff === 0) return;
+  if (isPlayerDead || isGamePaused) return;
+
+  playerExhaustion += amount;
+  while (playerExhaustion >= 4.0) {
+    playerExhaustion -= 4.0;
+    if (playerSaturation > 0) {
+      playerSaturation = Math.max(0, playerSaturation - 1.0);
+    } else if (playerFood > 0) {
+      playerFood = Math.max(0, playerFood - 1);
+      updateHUD();
+    }
+  }
+}
+
+function updateNaturalRegeneration(delta) {
+  if (isPlayerDead || playerHealth <= 0) {
+    regenTimer = 0;
+    starvationTimer = 0;
+    return;
+  }
+
+  if (playerHealth < 20 && playerFood >= 18) {
+    regenTimer += delta;
+    if (regenTimer >= REGEN_INTERVAL) {
+      regenTimer -= REGEN_INTERVAL;
+      playerHealth = Math.min(20, playerHealth + 1);
+      addExhaustion(6.0);
+      updateHUD();
+    }
+  } else {
+    regenTimer = 0;
+  }
+
+  if (playerFood === 0 && (typeof currentDiff === 'undefined' || currentDiff > 0)) {
+    starvationTimer += delta;
+    if (starvationTimer >= 4.0) {
+      starvationTimer = 0;
+      const minHealth = currentDiff === 1 ? 10 : (currentDiff === 2 ? 1 : 0);
+      if (playerHealth > minHealth) {
+        playerHealth = Math.max(minHealth, playerHealth - 1);
+        updateHUD();
+        playRandomHitSound();
+        if (playerHealth <= 0) triggerPlayerDeath("Você morreu de fome");
+      }
+    }
+  } else {
+    starvationTimer = 0;
+  }
 }
 
 function triggerPlayerDeath(reason = "Espetado por um cacto") {
@@ -824,6 +1042,9 @@ const blockIcons = {
   redstone: `${ITEM_BASE}/redstone.png`,
   diamond: `${ITEM_BASE}/diamond.png`,
   emerald: `${ITEM_BASE}/emerald.png`,
+  porkchop: 'https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/porkchop.png',
+  cooked_porkchop: 'https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/cooked_porkchop.png',
+  oak_boat: 'https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/oak_boat.png',
   dirt: `${ASSET_BASE}/block/dirt.png`, grass: `${ASSET_BASE}/block/grass_block_side.png`,
   sand: `${ORE_BASE}/sand.png`,
   cactus: `${ORE_BASE}/cactus_side.png`,
@@ -862,6 +1083,9 @@ const blockNames = {
   redstone: 'Pó de Redstone',
   diamond: 'Diamante',
   emerald: 'Esmeralda',
+  porkchop: 'Costeleta de Porco Crua',
+  cooked_porkchop: 'Costeleta de Porco Assada',
+  oak_boat: 'Bote de Carvalho',
   dirt: 'Terra', grass: 'Bloco de Grama',
   sand: 'Areia', cactus: 'Cacto', water: 'Água', wood: 'Madeira de Carvalho', planks: 'Tábuas de Carvalho',
   crafting_table: 'Bancada de Trabalho', furnace: 'Fornalha',
@@ -875,13 +1099,40 @@ const blockNames = {
 };
 
 const unstackableItems = new Set([
-  'wooden_sword', 'wooden_pickaxe', 'stone_pickaxe', 'golden_pickaxe', 'iron_pickaxe', 'diamond_pickaxe'
+  'wooden_sword', 'wooden_pickaxe', 'stone_pickaxe', 'golden_pickaxe', 'iron_pickaxe', 'diamond_pickaxe',
+  'oak_boat'
 ]);
 
 const nonPlaceableItems = new Set([
   'stick', 'coal', 'raw_iron', 'raw_gold', 'raw_copper', 'iron_ingot', 'gold_ingot', 'copper_ingot', 'lapis_lazuli', 'redstone', 'diamond', 'emerald',
+  'porkchop', 'cooked_porkchop',
   ...unstackableItems
 ]);
+
+const FOOD_VALUES = {
+  porkchop: { food: 3, saturation: 1.8 },
+  cooked_porkchop: { food: 8, saturation: 12.8 }
+};
+
+function tryEatHeldItem() {
+  const currentSlotItem = playerInventory[activeHotbarSlot];
+  if (!currentSlotItem) return false;
+  const foodData = FOOD_VALUES[currentSlotItem.type];
+  if (!foodData) return false;
+
+  if (playerFood >= 20) return false;
+
+  playerFood = Math.min(20, playerFood + foodData.food);
+  playerSaturation = Math.min(playerFood, (typeof playerSaturation !== 'undefined' ? playerSaturation : 5.0) + foodData.saturation);
+
+  currentSlotItem.count -= 1;
+  if (currentSlotItem.count <= 0) playerInventory[activeHotbarSlot] = null;
+
+  updateHUD();
+  renderHotbarItems();
+  triggerHandSwing();
+  return true;
+}
 
 document.addEventListener('mouseup', (e) => { if (e.button === 2) { isRightDragging = false; dragVisitedSlots.clear(); } });
 document.addEventListener('mousemove', (e) => {
@@ -992,6 +1243,16 @@ function checkTableCraftingRecipe() {
     if (topTypes.every(t => t === 'gold_ingot')) { tableCraftingResult = { type: 'golden_pickaxe', count: 1 }; return; }
     if (topTypes.every(t => t === 'diamond')) { tableCraftingResult = { type: 'diamond_pickaxe', count: 1 }; return; }
   }
+  const boatRow1 = nonEmpty.length === 5 &&
+    grid[0]?.type === 'planks' && !grid[1] && grid[2]?.type === 'planks' &&
+    grid[3]?.type === 'planks' && grid[4]?.type === 'planks' && grid[5]?.type === 'planks';
+  const boatRow2 = nonEmpty.length === 5 &&
+    grid[3]?.type === 'planks' && !grid[4] && grid[5]?.type === 'planks' &&
+    grid[6]?.type === 'planks' && grid[7]?.type === 'planks' && grid[8]?.type === 'planks';
+  if (boatRow1 || boatRow2) {
+    tableCraftingResult = { type: 'oak_boat', count: 1 };
+    return;
+  }
   if (nonEmpty.length === 8 && !grid[4] && nonEmpty.every(i => i.type === 'cobblestone')) {
     tableCraftingResult = { type: 'furnace', count: 1 }; return;
   }
@@ -1048,7 +1309,8 @@ const SMELTING_RECIPES = {
   raw_copper: 'copper_ingot',
   copper_ore: 'copper_ingot',
   cobblestone: 'stone',
-  sand: 'glass'
+  sand: 'glass',
+  porkchop: 'cooked_porkchop'
 };
 
 const FUEL_BURN_TIMES = {
@@ -1059,12 +1321,12 @@ const FUEL_BURN_TIMES = {
   crafting_table: 15
 };
 
-const COOK_DURATION = 10.0; // 10 segundos por item (padrão Minecraft)
+const COOK_DURATION = 10.0;
 
 function getOrCreateFurnaceState(key) {
   if (!furnacesData.has(key)) {
     furnacesData.set(key, {
-      slots: [null, null, null], // [0: input, 1: fuel, 2: output]
+      slots: [null, null, null],
       burnTime: 0,
       maxBurnTime: 0,
       cookTime: 0
@@ -1225,7 +1487,6 @@ function buildFurnaceUI() {
     }
 
     if (slotIdx === 2) {
-      // Output slot: apenas retirada
       newEl.addEventListener('mousedown', (e) => {
         e.preventDefault();
         if (e.button !== 0 || !state.slots[2]) return;
@@ -1574,7 +1835,11 @@ const textures = {
   stonePickaxe: loadTexture(`${ITEM_BASE}/stone_pickaxe.png`),
   goldenPickaxe: loadTexture(`${ITEM_BASE}/golden_pickaxe.png`),
   ironPickaxe: loadTexture(`${ITEM_BASE}/iron_pickaxe.png`),
-  diamondPickaxe: loadTexture(`${ITEM_BASE}/diamond_pickaxe.png`)
+  diamondPickaxe: loadTexture(`${ITEM_BASE}/diamond_pickaxe.png`),
+  porkchop: loadTexture('https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/porkchop.png'),
+  cookedPorkchop: loadTexture('https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/cooked_porkchop.png'),
+  oakBoat: loadTexture('https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/item/oak_boat.png'),
+  oakBoatEntity: loadTexture('https://raw.githubusercontent.com/InventivetalentDev/minecraft-assets/1.20.4/assets/minecraft/textures/entity/boat/oak.png')
 };
 
 const itemMaterials = {
@@ -1585,7 +1850,10 @@ const itemMaterials = {
   stone_pickaxe: new THREE.MeshBasicMaterial({ map: textures.stonePickaxe, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }),
   golden_pickaxe: new THREE.MeshBasicMaterial({ map: textures.goldenPickaxe, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }),
   iron_pickaxe: new THREE.MeshBasicMaterial({ map: textures.ironPickaxe, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }),
-  diamond_pickaxe: new THREE.MeshBasicMaterial({ map: textures.diamondPickaxe, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide })
+  diamond_pickaxe: new THREE.MeshBasicMaterial({ map: textures.diamondPickaxe, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }),
+  porkchop: new THREE.MeshBasicMaterial({ map: textures.porkchop, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }),
+  cooked_porkchop: new THREE.MeshBasicMaterial({ map: textures.cookedPorkchop, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }),
+  oak_boat: new THREE.MeshBasicMaterial({ map: textures.oakBoat, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide })
 };
 
 const blockMaterials = {
@@ -1676,7 +1944,6 @@ function createSteveModel() {
     depthWrite: false
   });
 
-  // Perna Esquerda (base: 16,48 | segunda camada: 0,48)
   const leftLegGeo = new THREE.BoxGeometry(0.24, 0.75, 0.25);
   applyMinecraftBoxUV(leftLegGeo, 16, 48, 4, 12, 4, 64, 64);
   leftLegGeo.translate(0, -0.375, 0);
@@ -1689,7 +1956,6 @@ function createSteveModel() {
   leftLeg.add(new THREE.Mesh(leftPantGeo, overlayMat));
   steveGroup.add(leftLeg);
 
-  // Perna Direita (base: 0,16 | segunda camada: 0,32)
   const rightLegGeo = new THREE.BoxGeometry(0.24, 0.75, 0.25);
   applyMinecraftBoxUV(rightLegGeo, 0, 16, 4, 12, 4, 64, 64);
   rightLegGeo.translate(0, -0.375, 0);
@@ -1702,7 +1968,6 @@ function createSteveModel() {
   rightLeg.add(new THREE.Mesh(rightPantGeo, overlayMat));
   steveGroup.add(rightLeg);
 
-  // Tronco (base: 16,16 | segunda camada: 16,32)
   const bodyGeo = new THREE.BoxGeometry(0.5, 0.75, 0.25);
   applyMinecraftBoxUV(bodyGeo, 16, 16, 8, 12, 4, 64, 64);
   bodyGeo.translate(0, 0.375, 0);
@@ -1715,7 +1980,6 @@ function createSteveModel() {
   body.add(new THREE.Mesh(jacketGeo, overlayMat));
   steveGroup.add(body);
 
-  // Braço Esquerdo (base: 32,48 | segunda camada: 48,48)
   const leftArmGeo = new THREE.BoxGeometry(0.25, 0.75, 0.25);
   applyMinecraftBoxUV(leftArmGeo, 32, 48, 4, 12, 4, 64, 64);
   leftArmGeo.translate(0, -0.375, 0);
@@ -1728,7 +1992,6 @@ function createSteveModel() {
   leftArm.add(new THREE.Mesh(leftSleeveGeo, overlayMat));
   steveGroup.add(leftArm);
 
-  // Braço Direito (base: 40,16 | segunda camada: 40,32)
   const rightArmGeo = new THREE.BoxGeometry(0.25, 0.75, 0.25);
   applyMinecraftBoxUV(rightArmGeo, 40, 16, 4, 12, 4, 64, 64);
   rightArmGeo.translate(0, -0.375, 0);
@@ -1741,7 +2004,6 @@ function createSteveModel() {
   rightArm.add(new THREE.Mesh(rightSleeveGeo, overlayMat));
   steveGroup.add(rightArm);
 
-  // Cabeça (base: 0,0 | segunda camada / chapéu: 32,0)
   const headGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
   applyMinecraftBoxUV(headGeo, 0, 0, 8, 8, 8, 64, 64);
   headGeo.translate(0, 0.25, 0);
@@ -1754,7 +2016,6 @@ function createSteveModel() {
   head.add(new THREE.Mesh(hatGeo, overlayMat));
   steveGroup.add(head);
 
-  // Capa (formato oficial 64x32: u=0, v=0, w=10, h=16, d=1)
   const capePivot = new THREE.Group();
   capePivot.position.set(0, 1.5, -0.14);
   capePivot.rotation.x = 0.18;
@@ -1815,6 +2076,191 @@ function playPigDeathSound() {
 }
 
 let pigs = [];
+let boats = [];
+let mountedBoat = null;
+
+function createBoatModel() {
+  const boatGroup = new THREE.Group();
+  const innerModel = new THREE.Group();
+
+  const boatTex = textures.oakBoatEntity;
+  boatTex.magFilter = THREE.NearestFilter;
+  boatTex.minFilter = THREE.NearestFilter;
+
+  const boatMat = new THREE.MeshLambertMaterial({
+    map: boatTex,
+    transparent: true,
+    alphaTest: 0.1
+  });
+  const px = 1 / 16;
+
+  // Base / Fundo do casco (u=0, v=0 | w=28, h=16, d=3)
+  const bottomGeo = new THREE.BoxGeometry(28 * px, 3 * px, 16 * px);
+  applyMinecraftBoxUV(bottomGeo, 0, 0, 28, 3, 16, 128, 64);
+  const bottom = new THREE.Mesh(bottomGeo, boatMat);
+  bottom.position.set(0, 1.5 * px, 0);
+  innerModel.add(bottom);
+
+  // Parede lateral esquerda (u=0, v=27 | w=28, h=6, d=2)
+  const leftSideGeo = new THREE.BoxGeometry(28 * px, 6 * px, 2 * px);
+  applyMinecraftBoxUV(leftSideGeo, 0, 27, 28, 6, 2, 128, 64);
+  const leftSide = new THREE.Mesh(leftSideGeo, boatMat);
+  leftSide.position.set(0, 6 * px, -8 * px);
+  innerModel.add(leftSide);
+
+  // Parede lateral direita (u=0, v=35 | w=28, h=6, d=2)
+  const rightSideGeo = new THREE.BoxGeometry(28 * px, 6 * px, 2 * px);
+  applyMinecraftBoxUV(rightSideGeo, 0, 35, 28, 6, 2, 128, 64);
+  const rightSide = new THREE.Mesh(rightSideGeo, boatMat);
+  rightSide.position.set(0, 6 * px, 8 * px);
+  innerModel.add(rightSide);
+
+  // Proa (frente) (u=0, v=19 | w=2, h=6, d=16)
+  const frontGeo = new THREE.BoxGeometry(2 * px, 6 * px, 16 * px);
+  applyMinecraftBoxUV(frontGeo, 0, 19, 2, 6, 16, 128, 64);
+  const front = new THREE.Mesh(frontGeo, boatMat);
+  front.position.set(-14 * px, 6 * px, 0);
+  innerModel.add(front);
+
+  // Popa (trás) (u=0, v=43 | w=2, h=6, d=16)
+  const backGeo = new THREE.BoxGeometry(2 * px, 6 * px, 16 * px);
+  applyMinecraftBoxUV(backGeo, 0, 43, 2, 6, 16, 128, 64);
+  const back = new THREE.Mesh(backGeo, boatMat);
+  back.position.set(14 * px, 6 * px, 0);
+  innerModel.add(back);
+
+  // Remos
+  const oarHandleGeo = new THREE.BoxGeometry(18 * px, 2 * px, 2 * px);
+  applyMinecraftBoxUV(oarHandleGeo, 62, 0, 18, 2, 2, 128, 64);
+
+  const oarBladeGeo = new THREE.BoxGeometry(8 * px, 4 * px, 1 * px);
+  applyMinecraftBoxUV(oarBladeGeo, 62, 6, 8, 4, 1, 128, 64);
+
+  function buildOar() {
+    const oarPivot = new THREE.Group();
+    const handle = new THREE.Mesh(oarHandleGeo, boatMat);
+    oarPivot.add(handle);
+
+    const blade = new THREE.Mesh(oarBladeGeo, boatMat);
+    blade.position.set(10 * px, 0, 0);
+    oarPivot.add(blade);
+    return oarPivot;
+  }
+
+  const leftOar = buildOar();
+  leftOar.position.set(0, 9 * px, -11 * px);
+  leftOar.rotation.y = Math.PI / 2 - 0.35;
+  innerModel.add(leftOar);
+
+  const rightOar = buildOar();
+  rightOar.position.set(0, 9 * px, 11 * px);
+  rightOar.rotation.y = -Math.PI / 2 + 0.35;
+  innerModel.add(rightOar);
+
+  // Mantém a frente do modelo 3D alinhada com o eixo -Z do boatGroup
+  innerModel.rotation.y = Math.PI / 2;
+  boatGroup.add(innerModel);
+
+  boatGroup.userData = {
+    velocity: new THREE.Vector3(),
+    leftOar,
+    rightOar,
+    oarTime: 0
+  };
+  return boatGroup;
+}
+
+function tryPlaceOrMountBoat() {
+  if (mountedBoat) {
+    mountedBoat = null;
+    playerPosition.y += 0.6;
+    return true;
+  }
+
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+
+  for (let i = 0; i < boats.length; i++) {
+    const b = boats[i];
+    const box = new THREE.Box3().setFromObject(b);
+    const hitPt = new THREE.Vector3();
+    if (raycaster.ray.intersectBox(box, hitPt) && camera.position.distanceTo(hitPt) < 4.5) {
+      mountedBoat = b;
+      return true;
+    }
+  }
+
+  const currentSlotItem = playerInventory[activeHotbarSlot];
+  if (!currentSlotItem || currentSlotItem.type !== 'oak_boat') return false;
+
+  const meshes = [];
+  loadedChunks.forEach(chunk => chunk.traverse(child => { if (child.isInstancedMesh) meshes.push(child); }));
+  const intersects = raycaster.intersectObjects(meshes);
+
+  if (intersects.length > 0 && intersects[0].distance < 5) {
+    const pt = intersects[0].point;
+    const boat = createBoatModel();
+    boat.position.set(pt.x, Math.floor(pt.y) + 0.9, pt.z);
+    boat.rotation.y = euler.y;
+    scene.add(boat);
+    boats.push(boat);
+
+    currentSlotItem.count -= 1;
+    if (currentSlotItem.count <= 0) playerInventory[activeHotbarSlot] = null;
+    renderHotbarItems();
+    triggerHandSwing();
+    return true;
+  }
+  return false;
+}
+
+function updateBoats(delta) {
+  for (let i = 0; i < boats.length; i++) {
+    const boat = boats[i];
+    const data = boat.userData;
+    const inWater = isWaterBlock(boat.position.x, boat.position.y - 0.15, boat.position.z);
+
+    if (mountedBoat === boat) {
+      if (moveState.left) boat.rotation.y += 2.2 * delta;
+      if (moveState.right) boat.rotation.y -= 2.2 * delta;
+
+      const forwardSpeed = inWater ? 8.0 : 2.5;
+      let moveInput = 0;
+      if (moveState.forward) moveInput += 1;
+      if (moveState.backward) moveInput -= 0.6;
+
+      if (moveInput !== 0) {
+        const dirX = -Math.sin(boat.rotation.y) * moveInput * forwardSpeed;
+        const dirZ = -Math.cos(boat.rotation.y) * moveInput * forwardSpeed;
+        const nextX = boat.position.x + dirX * delta;
+        const nextZ = boat.position.z + dirZ * delta;
+        if (!isSolidBlock(nextX, boat.position.y + 0.3, boat.position.z)) boat.position.x = nextX;
+        if (!isSolidBlock(boat.position.x, boat.position.y + 0.3, nextZ)) boat.position.z = nextZ;
+
+        data.oarTime += delta * 10;
+        const swing = Math.sin(data.oarTime) * 0.45;
+        data.leftOar.rotation.y = (Math.PI / 2 - 0.35) + swing;
+        data.rightOar.rotation.y = (-Math.PI / 2 + 0.35) - swing;
+      }
+
+      if (inWater) {
+        const targetY = Math.floor(boat.position.y) + 0.82;
+        boat.position.y = THREE.MathUtils.lerp(boat.position.y, targetY, delta * 6);
+      } else if (!isSolidBlock(boat.position.x, boat.position.y - 0.1, boat.position.z)) {
+        boat.position.y -= 10 * delta;
+      }
+
+      playerPosition.set(boat.position.x, boat.position.y + PLAYER_HEIGHT - 0.1, boat.position.z);
+      playerVelocityY = 0;
+    } else {
+      if (inWater) {
+        const targetY = Math.floor(boat.position.y) + 0.82;
+        boat.position.y = THREE.MathUtils.lerp(boat.position.y, targetY, delta * 4);
+      } else if (!isSolidBlock(boat.position.x, boat.position.y - 0.1, boat.position.z)) {
+        boat.position.y -= 10 * delta;
+      }
+    }
+  }
+}
 
 function createPigModel() {
   const pigGroup = new THREE.Group();
@@ -2162,16 +2608,7 @@ function findSafeLandSpawn() {
 
 let eventsInitialized = false;
 
-
-// ==========================================
-// ILUMINAÇÃO FIEL AO MINECRAFT 1.20.4 (ESCALA 0 A 15 + BREU TOTAL SEM CÉU)
-// ==========================================
-
-// ==========================================
-// MODELO 3D DA TOCHA (CHÃO E PAREDE) + ILUMINAÇÃO NÍVEL 14
-// ==========================================
-
-const blockFacingMap = new Map(); // key -> 'pz' | 'nz' | 'px' | 'nx'
+const blockFacingMap = new Map();
 
 function getPlayerHorizontalFacing() {
   const dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(0, euler.y, 0));
@@ -2187,7 +2624,6 @@ function getOrientedBlockMaterial(type, facing = 'pz') {
     const frontMat = new THREE.MeshLambertMaterial({ map: textures.furnaceFront });
     const sideMat = new THREE.MeshLambertMaterial({ map: textures.furnaceSide });
     const topMat = new THREE.MeshLambertMaterial({ map: textures.furnaceTop });
-    // Ordem BoxGeometry Three.js: 0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z
     const mats = [sideMat, sideMat, topMat, topMat, sideMat, sideMat];
     if (facing === 'px') mats[0] = frontMat;
     else if (facing === 'nx') mats[1] = frontMat;
@@ -2211,23 +2647,20 @@ function getOrientedBlockMaterial(type, facing = 'pz') {
 }
 
 const torchMeshesMap = new Map();
-const torchWallFaceMap = new Map(); // key -> 'px' | 'nx' | 'pz' | 'nz' | 'floor'
+const torchWallFaceMap = new Map();
 
 function createMinecraftTorchGeometry() {
-  // Molde oficial template_torch.json (16x16x16 pixels):
-  // Prisma central 2x10x2 (de 7..9 em X/Z, 0..10 em Y) com UV exato da torch.png
   const px = 1 / 16;
   const geo = new THREE.BoxGeometry(2 * px, 10 * px, 2 * px);
   const uv = geo.attributes.uv;
 
-  // Ordem das faces no BoxGeometry do Three.js: +X, -X, +Y, -Y, +Z, -Z
   const facesUV = [
-    [7 / 16, 6 / 16, 9 / 16, 16 / 16],   // +X (lado direito do bastão)
-    [7 / 16, 6 / 16, 9 / 16, 16 / 16],   // -X (lado esquerdo do bastão)
-    [7 / 16, 6 / 16, 9 / 16, 8 / 16],    // +Y (topo da chama 2x2)
-    [7 / 16, 14 / 16, 9 / 16, 16 / 16],  // -Y (base do cabo 2x2)
-    [7 / 16, 6 / 16, 9 / 16, 16 / 16],   // +Z (frente do bastão)
-    [7 / 16, 6 / 16, 9 / 16, 16 / 16]    // -Z (trás do bastão)
+    [7 / 16, 6 / 16, 9 / 16, 16 / 16],
+    [7 / 16, 6 / 16, 9 / 16, 16 / 16],
+    [7 / 16, 6 / 16, 9 / 16, 8 / 16],
+    [7 / 16, 14 / 16, 9 / 16, 16 / 16],
+    [7 / 16, 6 / 16, 9 / 16, 16 / 16],
+    [7 / 16, 6 / 16, 9 / 16, 16 / 16]
   ];
 
   for (let i = 0; i < 6; i++) {
@@ -2262,19 +2695,15 @@ function createTorchObject3D(wallFace = 'floor') {
   const tilt = THREE.MathUtils.degToRad(22.5);
 
   if (wallFace === 'px') {
-    // Apoiada na face +X de um bloco (tocha está no bloco +1 em X, inclinada para +X)
     mesh.position.set(-0.34, -0.22, 0);
     mesh.rotation.z = -tilt;
   } else if (wallFace === 'nx') {
-    // Apoiada na face -X de um bloco
     mesh.position.set(0.34, -0.22, 0);
     mesh.rotation.z = tilt;
   } else if (wallFace === 'pz') {
-    // Apoiada na face +Z de um bloco
     mesh.position.set(0, -0.22, -0.34);
     mesh.rotation.x = tilt;
   } else if (wallFace === 'nz') {
-    // Apoiada na face -Z de um bloco
     mesh.position.set(0, -0.22, 0.34);
     mesh.rotation.x = -tilt;
   }
@@ -2312,26 +2741,9 @@ let lastCaveLightBlockKey = '';
 let skyColorCache = null;
 let fogColorCache = null;
 
-// Tabela de brilho do Minecraft Java (nível 0 a 15 -> multiplicador visual)
-// Nível 15 = luz solar direta (1.0)
-// Nível 0  = sem acesso ao céu / interior de caverna (breu quase total: 0.025)
 const MC_LIGHT_CURVE = [
-  0.16,  // 0: escuro de caverna mas ainda dá para distinguir o formato e minérios dos blocos
-  0.20,  // 1
-  0.24,  // 2
-  0.29,  // 3
-  0.34,  // 4
-  0.40,  // 5
-  0.46,  // 6
-  0.52,  // 7
-  0.59,  // 8
-  0.66,  // 9
-  0.73,  // 10
-  0.80,  // 11
-  0.86,  // 12
-  0.92,  // 13
-  0.96,  // 14
-  1.00   // 15: céu aberto
+  0.16, 0.20, 0.24, 0.29, 0.34, 0.40, 0.46, 0.52,
+  0.59, 0.66, 0.73, 0.80, 0.86, 0.92, 0.96, 1.00
 ];
 
 function hasDirectSkyAccess(bx, by, bz) {
@@ -2345,7 +2757,27 @@ function hasDirectSkyAccess(bx, by, bz) {
   return true;
 }
 
-// Calcula o nível de luz combinando luz do céu (15) e luz de tochas (14)
+function getTorchLightLevelAt(bx, by, bz) {
+  let bestTorchLight = 0;
+  if (torchMeshesMap.size === 0) return 0;
+
+  for (const tKey of torchMeshesMap.keys()) {
+    if (bestTorchLight >= 14) break;
+    const parts = tKey.split(',');
+    const tx = parseInt(parts[0], 10);
+    const ty = parseInt(parts[1], 10);
+    const tz = parseInt(parts[2], 10);
+    const dist = Math.abs(bx - tx) + Math.abs(by - ty) + Math.abs(bz - tz);
+    if (dist < 14) {
+      const torchLight = 14 - dist;
+      if (torchLight > bestTorchLight) {
+        bestTorchLight = torchLight;
+      }
+    }
+  }
+  return bestTorchLight;
+}
+
 function getMinecraftSkyLightLevel(x, y, z) {
   const bx = Math.floor(x);
   const by = Math.floor(y);
@@ -2356,34 +2788,14 @@ function getMinecraftSkyLightLevel(x, y, z) {
     return caveLightCache.get(key);
   }
 
-  // Se não há teto sólido bloqueando o céu diretamente acima: luz 15
   if (hasDirectSkyAccess(bx, by, bz)) {
     if (caveLightCache.size > 16000) caveLightCache.clear();
     caveLightCache.set(key, 15);
     return 15;
   }
 
-  let bestLight = 0;
+  let bestLight = getTorchLightLevelAt(bx, by, bz);
 
-  // 1. Luz vinda das tochas colocadas no mundo (nível 14 na origem, -1 por bloco de distância Manhattan)
-  if (torchMeshesMap.size > 0) {
-    for (const tKey of torchMeshesMap.keys()) {
-      if (bestLight >= 14) break;
-      const parts = tKey.split(',');
-      const tx = parseInt(parts[0], 10);
-      const ty = parseInt(parts[1], 10);
-      const tz = parseInt(parts[2], 10);
-      const dist = Math.abs(bx - tx) + Math.abs(by - ty) + Math.abs(bz - tz);
-      if (dist < 14) {
-        const torchLight = 14 - dist;
-        if (torchLight > bestLight) {
-          bestLight = torchLight;
-        }
-      }
-    }
-  }
-
-  // 2. Procura abertura para o céu nas proximidades (entradas de caverna / fendas)
   const maxSearchDist = 6;
   for (let r = 1; r <= maxSearchDist; r++) {
     const possibleLight = 15 - r * 3;
@@ -2424,6 +2836,7 @@ const _tempShadeColor = new THREE.Color();
 
 function applyBlockLightingToChunk(chunkGroup) {
   if (!chunkGroup) return;
+  const dayPhase = getDayPhaseInfo();
 
   chunkGroup.traverse((child) => {
     if (!child.isInstancedMesh || !child.userData.blockPositions) return;
@@ -2432,24 +2845,28 @@ function applyBlockLightingToChunk(chunkGroup) {
     const positions = child.userData.blockPositions;
     for (let idx = 0; idx < positions.length; idx++) {
       const pos = positions[idx];
-      // Avalia a luz nas faces expostas do bloco (topo e laterais livres)
       let maxLevel = getMinecraftSkyLightLevel(pos.x, pos.y + 1, pos.z);
-      if (maxLevel < 15) {
-        const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-        for (let d = 0; d < 4; d++) {
-          const sx = pos.x + dirs[d][0];
-          const sz = pos.z + dirs[d][1];
-          const sKey = getBlockKey(sx, pos.y, sz);
-          if (!worldBlocks.has(sKey) || blockTypesMap.get(sKey) === 'water') {
-            const sideLvl = getMinecraftSkyLightLevel(sx, pos.y, sz);
-            if (sideLvl > maxLevel) maxLevel = sideLvl;
-            if (maxLevel === 15) break;
-          }
+      let maxTorchLevel = getTorchLightLevelAt(pos.x, pos.y + 1, pos.z);
+
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (let d = 0; d < 4; d++) {
+        const sx = pos.x + dirs[d][0];
+        const sz = pos.z + dirs[d][1];
+        const tLvl = getTorchLightLevelAt(sx, pos.y, sz);
+        if (tLvl > maxTorchLevel) maxTorchLevel = tLvl;
+
+        const sKey = getBlockKey(sx, pos.y, sz);
+        if (!worldBlocks.has(sKey) || blockTypesMap.get(sKey) === 'water') {
+          const sideLvl = getMinecraftSkyLightLevel(sx, pos.y, sz);
+          if (sideLvl > maxLevel) maxLevel = sideLvl;
         }
       }
 
-      const shade = MC_LIGHT_CURVE[maxLevel];
-      _tempShadeColor.setRGB(shade, shade, shade);
+      const skyShade = MC_LIGHT_CURVE[maxLevel] * dayPhase.skyMultiplier;
+      const torchShade = maxTorchLevel > 0 ? MC_LIGHT_CURVE[maxTorchLevel] : 0;
+      const effectiveShade = Math.min(1.35, Math.max(skyShade, torchShade));
+
+      _tempShadeColor.setRGB(effectiveShade, effectiveShade, effectiveShade);
       child.setColorAt(idx, _tempShadeColor);
     }
     if (child.instanceColor) {
@@ -2461,10 +2878,10 @@ function applyBlockLightingToChunk(chunkGroup) {
 
 function invalidateNearbyChunksLighting(bx, bz) {
   caveLightCache.clear();
-  const minCx = Math.floor((bx - 15) / CHUNK_SIZE);
-  const maxCx = Math.floor((bx + 15) / CHUNK_SIZE);
-  const minCz = Math.floor((bz - 15) / CHUNK_SIZE);
-  const maxCz = Math.floor((bz + 15) / CHUNK_SIZE);
+  const minCx = Math.floor((bx - 16) / CHUNK_SIZE);
+  const maxCx = Math.floor((bx + 16) / CHUNK_SIZE);
+  const minCz = Math.floor((bz - 16) / CHUNK_SIZE);
+  const maxCz = Math.floor((bz + 16) / CHUNK_SIZE);
   for (let cx = minCx; cx <= maxCx; cx++) {
     for (let cz = minCz; cz <= maxCz; cz++) {
       const cg = loadedChunks.get(`${cx},${cz}`);
@@ -2482,13 +2899,27 @@ function updateCaveLighting(delta, force = false) {
   if (!scene) return;
   caveLightUpdateTimer += delta;
   const currentKey = getBlockKey(playerPosition.x, playerPosition.y - 0.3, playerPosition.z);
-  if (!force && caveLightUpdateTimer < 0.5 && currentKey === lastCaveLightBlockKey) return;
+  const dayPhase = getDayPhaseInfo();
+  const currentBucket = Math.floor(dayPhase.skyMultiplier * 40);
+  const timeChanged = currentBucket !== lastLightBucket;
+
+  if (!force && !timeChanged && caveLightUpdateTimer < 0.5 && currentKey === lastCaveLightBlockKey) return;
 
   caveLightUpdateTimer = 0;
   lastCaveLightBlockKey = currentKey;
+  lastLightBucket = currentBucket;
 
   if (!skyColorCache) skyColorCache = new THREE.Color(0x87CEEB);
   if (!fogColorCache) fogColorCache = new THREE.Color(0x87CEEB);
+  skyColorCache.copy(dayPhase.tintColor);
+  fogColorCache.copy(dayPhase.tintColor);
+
+  const hasNearbyTorch = torchMeshesMap.size > 0;
+  if (ambientLightRef) {
+    ambientLightRef.intensity = hasNearbyTorch ? Math.max(dayPhase.ambientIntensity, 0.38) : dayPhase.ambientIntensity;
+  }
+  if (sunLightRef) sunLightRef.intensity = dayPhase.sunIntensity;
+  if (cloudsMesh && cloudsMesh.material) cloudsMesh.material.color.setHex(dayPhase.cloudColor);
 
   if (isPlayerEyesUnderwater()) {
     scene.background = new THREE.Color(0x1d4d9b);
@@ -2504,6 +2935,14 @@ function updateCaveLighting(delta, force = false) {
     }
   }
 
+  if (force || timeChanged) {
+    loadedChunks.forEach((chunkGroup) => {
+      chunkGroup.traverse(child => {
+        if (child.isInstancedMesh) child.userData.lightingBaked = false;
+      });
+    });
+  }
+
   loadedChunks.forEach((chunkGroup) => {
     applyBlockLightingToChunk(chunkGroup);
   });
@@ -2516,7 +2955,16 @@ function init3DGame() {
   document.getElementById('game-hud').style.display = 'flex';
   document.getElementById('death-screen').classList.remove('active');
 
-  playerHealth = 20; playerFood = 20; isPlayerDead = false;
+  playerHealth = 20;
+  playerFood = 20;
+  playerSaturation = 5.0;
+  playerExhaustion = 0.0;
+  starvationTimer = 0.0;
+  isPlayerDead = false;
+  regenTimer = 0;
+  worldTimeSeconds = 0;
+  totalTicksElapsed = 0;
+  lastLightBucket = -1;
   playerInventory = new Array(36).fill(null);
   craftingGrid = new Array(4).fill(null); craftingResult = null;
   tableCraftingGrid = new Array(9).fill(null); tableCraftingResult = null;
@@ -2616,6 +3064,19 @@ function init3DGame() {
 
         raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
 
+        for (let i = boats.length - 1; i >= 0; i--) {
+          const b = boats[i];
+          const box = new THREE.Box3().setFromObject(b);
+          const hitPt = new THREE.Vector3();
+          if (raycaster.ray.intersectBox(box, hitPt) && camera.position.distanceTo(hitPt) < 4.5) {
+            if (mountedBoat === b) mountedBoat = null;
+            scene.remove(b);
+            boats.splice(i, 1);
+            addItemToInventory('oak_boat', 1);
+            return;
+          }
+        }
+
         const pigObjects = [];
         pigs.forEach(pig => {
           if (!pig.userData.isDead) {
@@ -2639,6 +3100,7 @@ function init3DGame() {
         });
 
         if (hitPigObj && !hitPigObj.userData.isDead) {
+          addExhaustion(0.1);
           const data = hitPigObj.userData;
           data.health -= 1;
           data.hurtTimer = 1.0;
@@ -2652,6 +3114,8 @@ function init3DGame() {
           if (data.health <= 0) {
             data.isDead = true;
             playPigDeathSound();
+            const dropAmount = 1 + Math.floor(Math.random() * 3);
+            addItemToInventory('porkchop', dropAmount);
           } else {
             playPigSound();
           }
@@ -2688,6 +3152,8 @@ function init3DGame() {
             return;
           }
         }
+        if (tryPlaceOrMountBoat()) return;
+        if (tryEatHeldItem()) return;
         placeBlock();
       }
     });
@@ -2813,6 +3279,9 @@ function init3DGame() {
 
     if (isGamePaused || isPlayerDead) { if (renderer && scene && camera) renderer.render(scene, camera); return; }
 
+    worldTimeSeconds = (worldTimeSeconds + delta) % DAY_CYCLE_DURATION;
+    totalTicksElapsed += delta * 20;
+
     mobSpawnTimer += delta;
     if (mobSpawnTimer >= 8.0) {
       mobSpawnTimer = 0;
@@ -2823,8 +3292,10 @@ function init3DGame() {
 
     updateWaterTextureAnimation(delta);
     updateWaterFlow(delta);
+    updateBoats(delta);
     updatePlayer(delta);
     checkCactusCollision(delta);
+    updateNaturalRegeneration(delta);
     updateStevePosition(delta);
     updatePigs(delta);
     updateHitboxes();
@@ -2842,7 +3313,10 @@ function init3DGame() {
       else if (angle >= 135 && angle < 225) facing = "Norte (-Z)";
       else if (angle >= 225 && angle < 315) facing = "Leste (+X)";
 
-      debugDiv.innerHTML = `Minecraft 1.20.4<br>${fps} fps / ${loadedChunks.size} chunks<br>XYZ: ${px} / ${py} / ${pz}<br>Facing: ${facing} (${angle.toFixed(1)}°)`;
+      const phaseInfo = getDayPhaseInfo();
+      const mins = Math.floor(worldTimeSeconds / 60);
+      const secs = Math.floor(worldTimeSeconds % 60);
+      debugDiv.innerHTML = `Minecraft 1.20.4<br>${fps} fps / ${loadedChunks.size} chunks<br>XYZ: ${px} / ${py} / ${pz}<br>Facing: ${facing} (${angle.toFixed(1)}°)<br>Tempo: ${phaseInfo.phaseName} (${String(mins).padStart(2,'0')}:${String(secs).padStart(2,'0')} / 20:00)<br>Fome: ${playerFood}/20 | Sat: ${playerSaturation.toFixed(1)} | Exaust: ${playerExhaustion.toFixed(2)}`;
     }
 
     if (renderer && scene && camera) renderer.render(scene, camera);
@@ -2884,6 +3358,7 @@ function checkCactusCollision(delta) {
     if (cactusDamageTimer >= 0.5) {
       cactusDamageTimer = 0;
       playerHealth = Math.max(0, playerHealth - 1);
+      addExhaustion(0.1);
       updateHUD();
       playRandomHitSound();
       if (playerHealth <= 0) {
@@ -2978,7 +3453,6 @@ function updateRaycastAndMining(delta) {
   if (intersects.length > 0 && intersects[0].distance < 5) {
     const intersect = intersects[0];
 
-    // Verifica se acertou uma tocha 3D
     let hitTorchGroup = intersect.object;
     while (hitTorchGroup && !hitTorchGroup.parent?.isScene) {
       if (torchMeshesMap.get(getBlockKey(hitTorchGroup.position.x, hitTorchGroup.position.y, hitTorchGroup.position.z)) === hitTorchGroup) {
@@ -3031,6 +3505,8 @@ function breakBlock(pos) {
   const key = getBlockKey(pos.x, pos.y, pos.z);
   const brokenType = blockTypesMap.get(key);
   if (!brokenType) return;
+
+  addExhaustion(0.005);
 
   if (brokenType === 'stone') {
     if (canHarvestBlock('stone', selectedBlockType)) addItemToInventory('cobblestone', 1);
@@ -3099,7 +3575,6 @@ function placeBlock() {
     if (worldBlocks.has(key) && blockTypesMap.get(key) !== 'water') return;
 
     if (currentSlotItem.type === 'torch') {
-      // Tocha não pode ser colocada no teto (normal.y < 0)
       if (normal.y < 0) return;
       let wallFace = 'floor';
       if (normal.x > 0.5) wallFace = 'px';
@@ -3137,10 +3612,9 @@ function placeBlock() {
   }
 }
 
-
-const waterLevelMap = new Map(); // key -> 0 (fonte) .. 7 (fluxo máximo horizontal) | 8 (queda vertical)
+const waterLevelMap = new Map();
 let waterFlowTimer = 0;
-const WATER_TICK_INTERVAL = 0.25; // 5 ticks (0.25s) igual ao Minecraft Java
+const WATER_TICK_INTERVAL = 0.25;
 
 function isWaterBlock(x, y, z) {
   const key = getBlockKey(x, y, z);
@@ -3201,14 +3675,12 @@ function updateWaterFlow(delta) {
       continue;
     }
 
-    // 1. Queda vertical tem prioridade máxima
     if (canWaterSpreadInto(wx, wy - 1, wz)) {
       setWaterBlock(wx, wy - 1, wz, 8, dirtyChunks);
       operations++;
       continue;
     }
 
-    // 2. Espalha horizontalmente até nível 7 sobre base sólida ou água
     const effectiveLvl = (lvl === 8) ? 0 : lvl;
     if (effectiveLvl < 7 && (isSolidBlock(wx, wy - 1, wz) || isWaterBlock(wx, wy - 1, wz))) {
       const nextLvl = effectiveLvl + 1;
@@ -3242,6 +3714,7 @@ function isSolidBlock(x, y, z) {
 }
 
 function updatePlayer(delta) {
+  if (mountedBoat) return;
   const inWater = isPlayerInWater();
   const baseSpeed = inWater ? 3.6 : 7.0;
   const speed = baseSpeed * delta;
@@ -3260,11 +3733,14 @@ function updatePlayer(delta) {
   if (!isSolidBlock(nextX, bodyY1, playerPosition.z) && !isSolidBlock(nextX, bodyY2, playerPosition.z)) playerPosition.x = nextX;
   if (!isSolidBlock(playerPosition.x, bodyY1, nextZ) && !isSolidBlock(playerPosition.x, bodyY2, nextZ)) playerPosition.z = nextZ;
 
+  if (inWater && (moveState.forward || moveState.backward || moveState.left || moveState.right)) {
+    addExhaustion(0.01 * delta * 20);
+  }
+
   const wasFalling = playerVelocityY;
   if (inWater) {
-    // Física da água do Minecraft: afunda lentamente, nada para cima com Espaço e anula dano de queda
     playerVelocityY += (GRAVITY * 0.16) * delta;
-    playerVelocityY *= Math.pow(0.18, delta); // arrasto viscoso vertical
+    playerVelocityY *= Math.pow(0.18, delta);
     if (moveState.jump) {
       playerVelocityY = 4.6;
     } else if (playerVelocityY < -2.4) {
@@ -3272,7 +3748,11 @@ function updatePlayer(delta) {
     }
   } else {
     playerVelocityY += GRAVITY * delta;
-    if (moveState.jump && isGrounded) { playerVelocityY = JUMP_FORCE; isGrounded = false; }
+    if (moveState.jump && isGrounded) {
+      playerVelocityY = JUMP_FORCE;
+      isGrounded = false;
+      addExhaustion(0.05);
+    }
   }
 
   playerPosition.y += playerVelocityY * delta;
@@ -3284,6 +3764,7 @@ function updatePlayer(delta) {
       const fallDamage = Math.floor(Math.abs(wasFalling) - 13);
       if (fallDamage > 0) {
         playerHealth = Math.max(0, playerHealth - fallDamage);
+        addExhaustion(0.1);
         updateHUD(); playRandomHitSound();
         if (playerHealth <= 0) triggerPlayerDeath("Você caiu de um lugar alto");
       }
@@ -3416,9 +3897,6 @@ function isDesertBiome(worldX, worldZ) {
   return noise > 0.3;
 }
 
-// ==========================================
-// GERADOR REALISTA DE ÁRVORES DO MINECRAFT (CARVALHO)
-// ==========================================
 function seededRand(x, y, z, salt = 0) {
   const val = Math.sin(x * 12.9898 + y * 4.1414 + z * 78.233 + currentWorldSeed + salt * 31.7) * 43758.5453;
   return val - Math.floor(val);
@@ -3453,14 +3931,12 @@ function generateOakTree(worldX, surfaceHeight, worldZ) {
   const trunkHeight = heightRoll < 0.45 ? 4 : (heightRoll < 0.85 ? 5 : 6);
   const topY = surfaceHeight + trunkHeight;
 
-  // 1. Tronco vertical até topY
   for (let t = 1; t <= trunkHeight; t++) {
     const woodKey = getBlockKey(worldX, surfaceHeight + t, worldZ);
     worldBlocks.set(woodKey, true);
     blockTypesMap.set(woodKey, 'wood');
   }
 
-  // 2. Duas camadas inferiores 5x5 com cantos arredondados
   for (let dy = -2; dy <= -1; dy++) {
     const ly = topY + dy;
     for (let fx = -2; fx <= 2; fx++) {
@@ -3475,7 +3951,6 @@ function generateOakTree(worldX, surfaceHeight, worldZ) {
     }
   }
 
-  // 3. Camada no nível do topo do tronco (3x3 ao redor do tronco)
   for (let fx = -1; fx <= 1; fx++) {
     for (let fz = -1; fz <= 1; fz++) {
       if (fx === 0 && fz === 0) continue;
@@ -3483,7 +3958,6 @@ function generateOakTree(worldX, surfaceHeight, worldZ) {
     }
   }
 
-  // 4. Cruz '+' completa no topo (topY + 1), incluindo o centro sobre o tronco
   const crownTopY = topY + 1;
   placeLeafIfEmpty(worldX, crownTopY, worldZ);
   placeLeafIfEmpty(worldX + 1, crownTopY, worldZ);
@@ -3492,9 +3966,6 @@ function generateOakTree(worldX, surfaceHeight, worldZ) {
   placeLeafIfEmpty(worldX, crownTopY, worldZ - 1);
 }
 
-// ==========================================
-// GERADOR DE CAVERNAS 3D (CHEESE, SPAGHETTI & NOODLE)
-// ==========================================
 function noise3D(x, y, z, seedOffset = 0) {
   const s = currentWorldSeed + seedOffset;
   const n1 = Math.sin(x * 0.11 + y * 0.13 + z * 0.09 + s * 0.017);
@@ -3508,16 +3979,13 @@ function isCaveCarved(worldX, y, worldZ, surfaceHeight) {
 
   const depth = surfaceHeight - y;
 
-  // Salões amplos (Cheese caves) no subsolo
   const cheeseVal = noise3D(worldX * 0.62, y * 0.78, worldZ * 0.62, 101);
   const isCheese = depth >= 2 && cheeseVal > 0.52;
 
-  // Túneis compridos (Spaghetti caves) — podem abrir na superfície em encostas/colinas
   const spagA = noise3D(worldX * 0.82, y * 0.92, worldZ * 0.82, 202);
   const spagB = noise3D(worldX * 0.86 + 19.3, y * 0.78 - 11.7, worldZ * 0.86 + 7.1, 303);
   const isSpaghetti = depth >= 0 && Math.abs(spagA) < 0.115 && Math.abs(spagB) < 0.115;
 
-  // Passagens estreitas (Noodle caves)
   const noodA = noise3D(worldX * 1.35, y * 1.45, worldZ * 1.35, 404);
   const noodB = noise3D(worldX * 1.3 - 5.4, y * 1.4 + 13.2, worldZ * 1.3 - 9.8, 505);
   const isNoodle = depth >= 2 && Math.abs(noodA) < 0.065 && Math.abs(noodB) < 0.065;
@@ -3526,32 +3994,13 @@ function isCaveCarved(worldX, y, worldZ, surfaceHeight) {
 }
 
 function pickOreForPosition(x, y, z, surfaceHeight, isDesert) {
-  // Veios bem menores e mais espaçados (frequência alta + threshold alto) para não parecer excessivo
-  const veinNoise = noise3D(x * 2.35, y * 2.35, z * 2.35, 777);
-  const roll = seededRand(x, y, z, 99);
+  const hash = seededRand(x, y, z, 99);
 
-  // Y profundo (0..5): Diamante, Redstone, Lápis-Lazúli, Ouro
-  if (y <= 5) {
-    if (roll < 0.0045 && veinNoise > 0.52) return 'diamond_ore';
-    if (roll < 0.014 && veinNoise > 0.42) return 'redstone_ore';
-    if (roll < 0.022 && veinNoise > 0.40) return 'lapis_ore';
-    if (roll < 0.032 && veinNoise > 0.35) return 'gold_ore';
-  }
-
-  // Y intermediário (6..12): Cobre, Ferro, Ouro, Lápis-Lazúli
-  if (y >= 6 && y <= 12) {
-    if (roll < 0.024 && veinNoise > 0.32) return 'copper_ore';
-    if (roll < 0.042 && veinNoise > 0.28) return 'iron_ore';
-    if (isDesert && roll < 0.052 && veinNoise > 0.38) return 'gold_ore';
-    if (roll < 0.058 && veinNoise > 0.48) return 'lapis_ore';
-  }
-
-  // Y mais alto / encostas (13..25): Carvão, Ferro, Esmeralda em picos altos
-  if (y >= 13) {
-    if (surfaceHeight >= 19 && roll < 0.006 && veinNoise > 0.48) return 'emerald_ore';
-    if (roll < 0.036 && veinNoise > 0.22) return 'coal_ore';
-    if (roll < 0.050 && veinNoise > 0.32) return 'iron_ore';
-  }
+  if (y <= 5 && hash > 0.9965) return 'diamond_ore';
+  if (y <= 6 && hash > 0.9910) return 'redstone_ore';
+  if (y <= 12 && hash > 0.9860) return 'gold_ore';
+  if (hash > 0.9350) return 'iron_ore';
+  if (hash > 0.8200) return 'coal_ore';
 
   return 'stone';
 }
@@ -3692,7 +4141,6 @@ function buildChunkMesh(chunkX, chunkZ) {
               blocksData[bucketKey].push(new THREE.Vector3(worldX, y, worldZ));
             }
           } else if (type === 'water') {
-            // Só adiciona água se tiver alguma face exposta (não cercada por água/sólidos)
             const hasExposedWater =
               !isWaterBlock(worldX, y + 1, worldZ) && !isBlockOccluding(worldX, y + 1, worldZ) ||
               !isWaterBlock(worldX + 1, y, worldZ) && !isBlockOccluding(worldX + 1, y, worldZ) ||
@@ -3736,31 +4184,26 @@ function buildChunkMesh(chunkX, chunkZ) {
       const entry = positions[i];
       if (bucketKey === 'water' && entry.pos) {
         const lvl = entry.lvl;
-        // Altura real do fluido no Minecraft: fonte = 14/16 (0.875), cada nível de fluxo desce 2/16, queda vertical = 1.0
         const h = lvl === 8 ? 1.0 : Math.max(0.125, (14 - lvl * 1.75) / 16);
         dummy.scale.set(1, h, 1);
         dummy.position.set(entry.pos.x, entry.pos.y - (1 - h) * 0.5, entry.pos.z);
-        dummy.updateMatrix();
-        instancedMesh.setMatrixAt(i, dummy.matrix);
-        dummy.scale.set(1, 1, 1);
         purePositions.push(entry.pos);
       } else {
         dummy.scale.set(1, 1, 1);
-        dummy.position.copy(entry);
-        dummy.updateMatrix();
-        instancedMesh.setMatrixAt(i, dummy.matrix);
+        dummy.position.set(entry.x, entry.y, entry.z);
         purePositions.push(entry);
       }
+      dummy.updateMatrix();
+      instancedMesh.setMatrixAt(i, dummy.matrix);
     }
 
     instancedMesh.instanceMatrix.needsUpdate = true;
     instancedMesh.userData.blockPositions = purePositions;
-    instancedMesh.userData.hiddenInstances = new Set();
-
+    instancedMesh.userData.lightingBaked = false;
     chunkGroup.add(instancedMesh);
   }
 
-  loadedChunks.set(chunkKey, chunkGroup);
   applyBlockLightingToChunk(chunkGroup);
+  loadedChunks.set(chunkKey, chunkGroup);
   scene.add(chunkGroup);
 }
